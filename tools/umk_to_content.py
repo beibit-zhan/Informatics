@@ -146,8 +146,12 @@ for e in stream[i_prac + 1:i_meth]:
 glossary = []
 for e in stream[i_glos + 1:i_blk2]:
     if e[0] == 't':
+        hdr = [c.strip().lower() for c in e[2][0]]
+        ti = next((k for k, c in enumerate(hdr) if 'термин' in c), 0)
+        di = next((k for k, c in enumerate(hdr) if 'анықтама' in c or 'мәні' in c), len(hdr) - 1)
         for r in e[2][1:]:
-            if len(r) >= 2: glossary.append({'term': r[0], 'def': r[-1]})
+            if len(r) > max(ti, di) and r[ti].strip():
+                glossary.append({'term': r[ti].strip(), 'def': r[di].strip()})
 
 # tests
 tests = {}
