@@ -94,6 +94,7 @@
       // falls through
       case 'save':
         if (!authOk()) return { ok: false, error: 'Авторизация қатесі' };
+        body.progress.unlocked = (users[login].progress || {}).unlocked || {};
         users[login].progress = body.progress; users[login].lastActive = new Date().toISOString();
         lsSet(LS_USERS, users);
         return { ok: true };
@@ -117,6 +118,18 @@
         att.forEach(a => { if (a.login === login) { a.fio = u.surname + ' ' + u.name; a.group = u.group; } });
         lsSet(LS_ATT, att);
         return { ok: true };
+      }
+      case 'setUnlock': {
+        if (body.tlogin !== C.DEMO_TEACHER_LOGIN || body.tpass !== C.DEMO_TEACHER_PASS) return { ok: false, error: 'Рұқсат жоқ' };
+        let count = 0;
+        (body.logins || []).forEach(l => {
+          const u = users[String(l).toLowerCase()]; if (!u) return;
+          u.progress = u.progress || {}; u.progress.unlocked = u.progress.unlocked || {};
+          if (body.open) u.progress.unlocked[body.section] = new Date().toISOString(); else delete u.progress.unlocked[body.section];
+          count++;
+        });
+        lsSet(LS_USERS, users);
+        return { ok: true, count };
       }
       case 'renameGroup': {
         if (body.tlogin !== C.DEMO_TEACHER_LOGIN || body.tpass !== C.DEMO_TEACHER_PASS) return { ok: false, error: 'Рұқсат жоқ' };
@@ -160,6 +173,7 @@
     },
     deleteStudent: (tlogin, tpass, login) => call({ action: 'deleteStudent', tlogin, tpass, login }),
     updateStudent: (tlogin, tpass, login, d) => call({ action: 'updateStudent', tlogin, tpass, login, surname: d.surname, name: d.name, group: d.group }),
-    renameGroup: (tlogin, tpass, from, to) => call({ action: 'renameGroup', tlogin, tpass, from, to })
+    renameGroup: (tlogin, tpass, from, to) => call({ action: 'renameGroup', tlogin, tpass, from, to }),
+    setUnlock: (tlogin, tpass, logins, section, open) => call({ action: 'setUnlock', tlogin, tpass, logins, section, open })
   };
 })();

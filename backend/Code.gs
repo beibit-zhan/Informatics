@@ -36,6 +36,7 @@ function doPost(e) {
       case 'deleteStudent': return out_(deleteStudent_(req));
       case 'updateStudent': return out_(updateStudent_(req));
       case 'renameGroup':   return out_(renameGroup_(req));
+      case 'setUnlock':     return out_(setUnlock_(req));
       default:          return out_({ ok: false, error: 'Белгісіз әрекет' });
     }
   } catch (err) {
@@ -119,9 +120,14 @@ function summary_(p) {
 function save_(req) {
   const a = auth_(req);
   if (!a) return { ok: false, error: 'Авторизация қатесі' };
-  const json = JSON.stringify(req.progress || {});
+  const progress = req.progress || {};
+  // оқытушы ашқан бөлімдер тек серверде басқарылады – студенттің сақтауы оларды өзгертпейді
+  let old = {};
+  try { old = JSON.parse(a.row[9] || '{}'); } catch (e) {}
+  progress.unlocked = old.unlocked || {};
+  const json = JSON.stringify(progress);
   if (json.length > 45000) return { ok: false, error: 'Прогресс тым үлкен' };
-  const s = summary_(req.progress);
+  const s = summary_(progress);
   a.sh.getRange(a.r, 7, 1, 4).setValues([[new Date(), s.passed, s.avg, json]]);
   return { ok: true };
 }
@@ -209,6 +215,29 @@ function renameGroup_(req) {
     vals.forEach(function (v) { if (String(v[0]).toUpperCase() === from) v[0] = to; });
     rng.setValues(vals);
   }
+  return { ok: true, count: count };
+}
+
+// Оқытушы студенттерге бөлімді ашады (open=true) немесе қайта жабады (open=false)
+function setUnlock_(req) {
+  if (!teacherOk_(req)) return { ok: false, error: 'Рұқсат жоқ' };
+  const section = clean_(req.section, 10);
+  if (!/^\d+\.\d+$/.test(section)) return { ok: false, error: 'Бөлім қате' };
+  const logins = (req.logins || []).map(function (l) { return clean_(l, 40).toLowerCase(); });
+  const sh = sheet_('Students', STUDENT_HEADERS);
+  const last = sh.getLastRow();
+  if (last < 2) return { ok: true, count: 0 };
+  const rng = sh.getRange(2, 1, last - 1, STUDENT_HEADERS.length), vals = rng.getValues();
+  let count = 0;
+  vals.forEach(function (row, i) {
+    if (logins.indexOf(String(row[0]).toLowerCase()) < 0) return;
+    let p = {};
+    try { p = JSON.parse(row[9] || '{}'); } catch (e) {}
+    p.unlocked = p.unlocked || {};
+    if (req.open) p.unlocked[section] = new Date().toISOString(); else delete p.unlocked[section];
+    sh.getRange(i + 2, 10).setValue(JSON.stringify(p));
+    count++;
+  });
   return { ok: true, count: count };
 }
 

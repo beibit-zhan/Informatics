@@ -37,7 +37,7 @@
     progress: null,
     teacher: null // {login, pass}
   };
-  function emptyProgress() { return { viewed: {}, video: {}, vb: {}, trainers: {}, tests: {}, slides: {} }; }
+  function emptyProgress() { return { viewed: {}, video: {}, vb: {}, trainers: {}, tests: {}, slides: {}, unlocked: {} }; }
   function normProgress(p) { const e = emptyProgress(); p = p || {}; Object.keys(e).forEach(k => { if (!p[k] || typeof p[k] !== 'object') p[k] = {}; }); return p; }
   function loadSession() {
     try { const u = JSON.parse(localStorage.getItem('ip_user')); if (u && u.login) S.user = u; } catch (e) {}
@@ -96,9 +96,13 @@
   const isTeacher = () => !!S.teacher;
   function sectionUnlocked(si) {
     if (isTeacher()) return true;
+    return naturalUnlocked(si, P()) || !!P().unlocked[SECTIONS[si].id];
+  }
+  // тест арқылы ашылу (оқытушы ашқанын есептемегенде)
+  function naturalUnlocked(si, p) {
     if (si === 0) return true;
     const prev = SECTIONS[si - 1];
-    return !!(P().tests[prev.id] && P().tests[prev.id].passed);
+    return !!(p.tests[prev.id] && p.tests[prev.id].passed);
   }
   const sectionPassed = s => !!(P().tests[s.id] && P().tests[s.id].passed);
   const VIDEO_REQ = C.VIDEO_PERCENT || 90;
@@ -719,7 +723,7 @@
         <div class="card"><h3 style="margin-top:0">Топтар бойынша орташа үлгерім</h3><div id="chGrp"></div></div></div>
       <h2>Студенттер тізімі</h2>
       <div class="filters"><select class="inp" id="fg"><option value="">Барлық топтар</option>${groups.map(g => `<option>${esc(g)}</option>`).join('')}</select>
-        <input class="inp" id="fq" placeholder="Аты-жөні бойынша іздеу…"><button class="btn small" id="gRen">✏️ Топ атауын өзгерту</button><span class="muted" id="fcount"></span></div>
+        <input class="inp" id="fq" placeholder="Аты-жөні бойынша іздеу…"><button class="btn small" id="gRen">✏️ Топ атауын өзгерту</button><button class="btn small" id="gUnl">🔓 Топқа бөлім ашу</button><span class="muted" id="fcount"></span></div>
       <div class="filters"><span class="muted">Бөлім бағандарында көрсету:</span><div class="view-sel" id="vsel">
         ${VIEWS.map(([k, n]) => `<button data-v="${k}" class="${k === view ? 'on' : ''}">${n}</button>`).join('')}</div></div>
       <div class="tbl-wrap"><table class="stat"><thead><tr>
@@ -798,11 +802,15 @@
       const m = modal(`<h2 style="margin-top:0">${esc(st.surname)} ${esc(st.name)}</h2>
         <p class="muted">Тобы: <b>${esc(st.group)}</b> · Логин: <b>${esc(st.login)}</b> · Тіркелген: ${fmtDate(st.registered)} · Соңғы кіру: ${fmtDate(st.lastActive)}</p>
         <p>Деңгей: <b>${r.passed}/${SECTIONS.length} бөлім – ${levelName(r.passed)}</b> · Тесттің орташа нәтижесі: <b>${r.avg}%</b></p>
-        <div class="tbl-wrap"><table class="stat"><thead><tr><th class="l">Бөлім</th><th>📖 Теория</th><th>🖥 Презент.</th><th>🎬 Бейне</th><th>🎮 Тренажер</th><th>Тестке рұқсат</th><th>📝 Тест</th><th>Әрекет</th></tr></thead><tbody>
-        ${SECTIONS.map(s => { const t = p.tests[s.id], q = r.req[s.id]; return `<tr><td class="l">ОН ${s.id}</td><td>${frac(q.theory, q.total)}</td><td>${frac(q.slides, q.total)}</td>
+        <div class="tbl-wrap"><table class="stat"><thead><tr><th class="l">Бөлім</th><th>📖 Теория</th><th>🖥 Презент.</th><th>🎬 Бейне</th><th>🎮 Тренажер</th><th>Тестке рұқсат</th><th>📝 Тест</th><th>Әрекет</th><th>Бөлімге қолжетімділік</th></tr></thead><tbody>
+        ${SECTIONS.map((s, si) => { const t = p.tests[s.id], q = r.req[s.id]; return `<tr><td class="l">ОН ${s.id}</td><td>${frac(q.theory, q.total)}</td><td>${frac(q.slides, q.total)}</td>
           <td><span class="cell ${q.videoOk ? 'g5' : q.video ? 'g3' : 'g2'}">${q.video}%</span></td><td>${q.trainer ? '✅' : '❌'}</td><td>${q.ok ? '✅' : '🔒'}</td>
-          <td>${t ? `<span class="cell g${grade(t.best)}">${t.passed ? '✓ ' : ''}${t.best}%</span>` : '—'}</td><td>${t ? t.attempts : 0}</td></tr>`; }).join('')}
+          <td>${t ? `<span class="cell g${grade(t.best)}">${t.passed ? '✓ ' : ''}${t.best}%</span>` : '—'}</td><td>${t ? t.attempts : 0}</td>
+          <td>${naturalUnlocked(si, p) ? '<span class="badge ok">Ашық</span>'
+            : p.unlocked[s.id] ? `<span class="badge go">🔓 Оқытушы ашқан</span> <button class="btn small" data-lock="${s.id}">Жабу</button>`
+            : `<span class="badge lock">🔒</span> <button class="btn small primary" data-unlock="${s.id}">Ашу</button>`}</td></tr>`; }).join('')}
         </tbody></table></div>
+        <p class="muted" style="font-size:13px">«Ашу» – алдыңғы бөлімдердің тестін тапсырмаса да, студентке осы бөлімді ашады. Студент бетті жаңартқанда (немесе қайта кіргенде) бөлім ашылады.</p>
         <h3>Орындалмағандар</h3>
         <div style="max-height:260px;overflow:auto">${SECTIONS.map(s => { const q = r.req[s.id];
           const items = [];
@@ -824,6 +832,15 @@
         <h3>Басқару</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input class="inp" id="np" placeholder="Жаңа құпиясөз" style="max-width:220px">
           <button class="btn" id="rp">Құпиясөзді өзгерту</button><button class="btn danger" id="del">Студентті өшіру</button></div><div class="err" id="merr"></div>`);
+      $$('[data-unlock],[data-lock]', m.el).forEach(b => b.onclick = async () => {
+        const sid = b.dataset.unlock || b.dataset.lock, open = !!b.dataset.unlock;
+        b.disabled = true; b.textContent = '…';
+        try {
+          const res = await API.setUnlock(S.teacher.login, S.teacher.pass, [st.login], sid, open);
+          if (res.ok) { m.close(); toast(open ? `ОН ${sid} бөлімі ${st.name} үшін ашылды` : `ОН ${sid} бөлімі қайта жабылды`); routes.teacher(); }
+          else { $('#merr', m.el).textContent = res.error; b.disabled = false; }
+        } catch (ex) { $('#merr', m.el).textContent = 'Байланыс қатесі: ' + ex.message; b.disabled = false; }
+      });
       $('#eSave', m.el).onclick = async () => {
         const d = { surname: $('#eS', m.el).value.trim(), name: $('#eN', m.el).value.trim(), group: $('#eG', m.el).value.trim().toUpperCase() };
         if (!d.surname || !d.name || !d.group) { $('#merr', m.el).textContent = 'Барлық өрісті толтырыңыз'; return; }
@@ -845,6 +862,28 @@
         if (res.ok) { m.close(); toast('Өшірілді'); routes.teacher(); } else $('#merr', m.el).textContent = res.error;
       };
     }
+    $('#gUnl').onclick = () => {
+      if (!rows.length) { toast('Әзірге студенттер жоқ'); return; }
+      const m = modal(`<h2 style="margin-top:0">🔓 Бөлімді ашу / жабу</h2>
+        <p class="muted">Таңдалған топтың (немесе барлық студенттің) алдыңғы бөлімдердің тестін тапсырмаса да, қажетті бөлімді ашып береді. Тест арқылы ашылған бөлімдерге әсер етпейді.</p>
+        <div class="field"><label>Топ</label><select class="inp" id="uG"><option value="">Барлық студенттер</option>${groups.map(g => `<option ${g === gFilter ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+        <div class="field"><label>Бөлім</label><select class="inp" id="uS">${SECTIONS.map((s, i) => `<option value="${s.id}">${i + 1}. ОН ${s.id} – ${esc(s.title)}</option>`).join('')}</select></div>
+        <div class="err" id="uErr"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="uOpen">🔓 Ашу</button><button class="btn" id="uClose">🔒 Оқытушы ашқанын жабу</button></div>`);
+      const go = async open => {
+        const g = $('#uG', m.el).value, sid = $('#uS', m.el).value;
+        const logins = rows.filter(r => !g || r.st.group === g).map(r => r.st.login);
+        if (!confirm(`${g || 'Барлық студент'} (${logins.length} студент): ОН ${sid} бөлімі ${open ? 'ашылады' : 'жабылады'}. Жалғастырасыз ба?`)) return;
+        $$('button', m.el).forEach(b => b.disabled = true);
+        try {
+          const res = await API.setUnlock(S.teacher.login, S.teacher.pass, logins, sid, open);
+          if (res.ok) { m.close(); toast(`ОН ${sid}: ${res.count} студент үшін ${open ? 'ашылды' : 'жабылды'}`); routes.teacher(); }
+          else { $('#uErr', m.el).textContent = res.error; $$('button', m.el).forEach(b => b.disabled = false); }
+        } catch (ex) { $('#uErr', m.el).textContent = 'Байланыс қатесі: ' + ex.message; $$('button', m.el).forEach(b => b.disabled = false); }
+      };
+      $('#uOpen', m.el).onclick = () => go(true);
+      $('#uClose', m.el).onclick = () => go(false);
+    };
     $('#gRen').onclick = () => {
       if (!groups.length) { toast('Әзірге топтар жоқ'); return; }
       const m = modal(`<h2 style="margin-top:0">✏️ Топ атауын өзгерту</h2>
@@ -914,6 +953,7 @@
       renderTop();
       const before = JSON.stringify(S.progress);
       S.progress = mergeProgress(S.progress, r.profile.progress || {});
+      S.progress.unlocked = (r.profile.progress || {}).unlocked || {}; // оқытушы ашқан бөлімдер – серверден
       if (JSON.stringify(S.progress) !== before) { storeLocal(); router(); }
       saveProgress();
     }).catch(() => {});
