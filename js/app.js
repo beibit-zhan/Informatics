@@ -37,7 +37,7 @@
     progress: null,
     teacher: null // {login, pass}
   };
-  function emptyProgress() { return { viewed: {}, video: {}, trainers: {}, tests: {}, slides: {} }; }
+  function emptyProgress() { return { viewed: {}, video: {}, vb: {}, trainers: {}, tests: {}, slides: {} }; }
   function normProgress(p) { const e = emptyProgress(); p = p || {}; Object.keys(e).forEach(k => { if (!p[k] || typeof p[k] !== 'object') p[k] = {}; }); return p; }
   function loadSession() {
     try { const u = JSON.parse(localStorage.getItem('ip_user')); if (u && u.login) S.user = u; } catch (e) {}
@@ -53,6 +53,11 @@
     a = normProgress(JSON.parse(JSON.stringify(a || {}))); b = normProgress(b);
     ['viewed', 'trainers', 'slides'].forEach(k => Object.keys(b[k]).forEach(id => { if (!a[k][id]) a[k][id] = b[k][id]; }));
     Object.keys(b.video).forEach(id => { a.video[id] = Math.max(a.video[id] || 0, b.video[id] || 0); });
+    Object.keys(b.vb).forEach(id => { // бейненің көрілген бөліктері (5 секундтық бөліктер, '1' – көрілген)
+      const x = String(a.vb[id] || ''), y = String(b.vb[id] || ''), n = Math.max(x.length, y.length);
+      let r = ''; for (let i = 0; i < n; i++) r += (x[i] === '1' || y[i] === '1') ? '1' : '0';
+      a.vb[id] = r;
+    });
     Object.keys(b.tests).forEach(id => {
       const x = a.tests[id], y = b.tests[id];
       if (!x) { a.tests[id] = y; return; }
@@ -96,11 +101,26 @@
     return !!(P().tests[prev.id] && P().tests[prev.id].passed);
   }
   const sectionPassed = s => !!(P().tests[s.id] && P().tests[s.id].passed);
+  const VIDEO_REQ = C.VIDEO_PERCENT || 90;
+  /* Бөлім тестіне рұқсат шарттары: барлық теория оқылған, бейне көрілген, тренажер орындалған */
+  function reqStatus(s, p) {
+    p = p || P();
+    const theory = s.topics.filter(t => p.viewed[t.id]).length;
+    const slides = s.topics.filter(t => p.slides[t.id]).length;
+    const video = Math.round(p.video[s.id] || 0);
+    const trainer = !!p.trainers[s.id];
+    const r = { theory, slides, total: s.topics.length, video, trainer,
+      unread: s.topics.filter(t => !p.viewed[t.id]), noSlides: s.topics.filter(t => !p.slides[t.id]) };
+    r.theoryOk = theory === r.total; r.videoOk = video >= VIDEO_REQ;
+    r.ok = r.theoryOk && r.videoOk && trainer;
+    return r;
+  }
   function sectionPercent(s) {
-    const tot = s.topics.length + 3;
-    let d = s.topics.filter(t => P().viewed[t.id]).length;
-    if ((P().video[s.id] || 0) >= 80) d++;
-    if (P().trainers[s.id]) d++;
+    const r = reqStatus(s);
+    const tot = s.topics.length * 2 + 3;
+    let d = r.theory + r.slides;
+    if (r.videoOk) d++;
+    if (r.trainer) d++;
     if (sectionPassed(s)) d++;
     return Math.round(d / tot * 100);
   }
@@ -160,18 +180,31 @@
   }
   function ytId(u) { const m = String(u).match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([\w-]{11})/); return m ? m[1] : null; }
 
+  /* Тестке рұқсат шарттарының тізімі */
+  function reqChecklist(sec) {
+    const r = reqStatus(sec);
+    const row = (ok, text, href, extra) => `<a class="req-row ${ok ? 'ok' : ''}" href="${href}"><span class="ri">${ok ? '✅' : '⬜'}</span><span>${text}${extra ? '<span class="muted" style="display:block;font-size:13px">' + extra + '</span>' : ''}</span></a>`;
+    return `<div class="card req-card"><h3 style="margin-top:0">Бөлім тестіне рұқсат алу шарттары</h3>
+      ${row(r.theoryOk, `Барлық тақырыптың теориясын оқу: <b>${r.theory} / ${r.total}</b>`, r.unread[0] ? '#/topic/' + r.unread[0].id : '#/topic/' + sec.topics[0].id,
+        r.unread.length ? 'Оқылмаған: ' + r.unread.map(t => esc(t.id)).join(', ') : '')}
+      ${row(r.videoOk, `Бөлімнің бейнесабағын көру: <b>${r.video}%</b> (кемінде ${VIDEO_REQ}%)`, '#/section/' + sec.id, r.videoOk ? '' : 'Бейнені алға айналдырып өткізген бөліктер есептелмейді')}
+      ${row(r.trainer, 'Интерактивті тренажерді орындау', '#/trainer/' + sec.id)}
+      <div class="muted" style="font-size:13px;margin-top:8px">Презентациялар: ${r.slides} / ${r.total} қаралды (міндетті емес, оқытушы көреді)</div></div>`;
+  }
+
   /* ================= Бүйір панелі ================= */
   function sidebar(sec, activeId) {
     const si = SECTIONS.indexOf(sec);
     const unlocked = sectionUnlocked(si);
     const items = [];
-    items.push({ id: 'sec', num: '▶', title: 'Бөлімнің бейнесабағы', href: '#/section/' + sec.id, sub: (P().video[sec.id] || 0) >= 80 ? ['ok', 'Көрілді'] : ['acc', 'Бейне · ' + (META[sec.id] ? Math.round((P().video[sec.id] || 0)) + '%' : '')] });
+    items.push({ id: 'sec', num: '▶', title: 'Бөлімнің бейнесабағы', href: '#/section/' + sec.id, sub: (P().video[sec.id] || 0) >= VIDEO_REQ ? ['ok', 'Көрілді ✓ · ' + Math.round(P().video[sec.id]) + '%'] : ['acc', 'Көрілді: ' + Math.round(P().video[sec.id] || 0) + '% · ' + VIDEO_REQ + '% керек'] });
     sec.topics.forEach((t, i) => items.push({ id: t.id, num: t.id.split('.').slice(1).join('.'), title: shortTitle(t.title), href: '#/topic/' + t.id,
-      sub: P().viewed[t.id] ? ['ok', 'Оқылды ✓'] : ['', 'Оқу'] }));
+      sub: P().viewed[t.id] ? ['ok', 'Оқылды ✓' + (P().slides[t.id] ? ' · Презентация ✓' : '')] : ['', 'Оқылмаған'] }));
     items.push({ id: 'trainer', num: '🎮', title: 'Интерактивті тренажер', href: '#/trainer/' + sec.id, sub: P().trainers[sec.id] ? ['ok', 'Орындалды ✓'] : ['', META[sec.id].trainer] });
     const tr = P().tests[sec.id];
     items.push({ id: 'test', num: '📝', title: 'Бөлім тесті', href: '#/test/' + sec.id,
-      sub: tr ? (tr.passed ? ['ok', 'Өтті · ' + tr.best + '%'] : ['acc', 'Үздік нәтиже ' + tr.best + '% · ' + C.PASS_PERCENT + '% керек']) : ['acc', 'Келесі бөлімді ашады'] });
+      sub: tr ? (tr.passed ? ['ok', 'Өтті · ' + tr.best + '%'] : ['acc', 'Үздік нәтиже ' + tr.best + '% · ' + C.PASS_PERCENT + '% керек'])
+        : (reqStatus(sec).ok || isTeacher() ? ['acc', 'Келесі бөлімді ашады'] : ['', '🔒 Теория, бейне, тренажерден кейін']) });
     const dots = sec.topics.map(t => `<span class="dot ${t.id === activeId ? 'cur' : P().viewed[t.id] ? 'seen' : ''}"></span>`).join('') +
       `<span class="dot ${sectionPassed(sec) ? 'done' : ''}" title="Тест"></span>`;
     return `<aside class="side">
@@ -336,25 +369,41 @@
         <a class="action" href="#/trainer/${sec.id}"><div class="big">🎮</div><b>Тренажер</b><span class="muted">${esc(m.trainer)}</span></a>
         <a class="action" href="#/test/${sec.id}"><div class="big">📝</div><b>Бөлім тесті</b><span class="muted">${C.TEST_QUESTIONS} сұрақ · ${C.PASS_PERCENT}% кем емес</span></a>
       </div>
+      ${reqChecklist(sec)}
       <h2>Бөлім тақырыптары</h2>
       <div class="topic-list">${sec.topics.map(t => `<a class="topic-row" href="#/topic/${t.id}"><span class="n">${t.id}</span><span>${esc(t.title)}</span>
-        <span class="st">${P().viewed[t.id] ? '<span class="badge ok">✓</span>' : ''}</span></a>`).join('')}</div>` : ''}
+        <span class="st">${P().viewed[t.id] ? '<span class="badge ok">📖 ✓</span>' : '<span class="badge lock">Оқылмаған</span>'} ${P().slides[t.id] ? '<span class="badge ok">🖥 ✓</span>' : ''}</span></a>`).join('')}</div>` : ''}
       </div>${sidebar(sec, 'sec')}</div></div>`;
     bindSide();
     const v = $('#vid');
     if (v) {
-      let last = 0;
-      v.addEventListener('timeupdate', () => {
-        if (!v.duration) return;
-        const pct = Math.min(100, v.currentTime / v.duration * 100);
-        if (pct > (P().video[sec.id] || 0) + 2 || (pct > 97 && (P().video[sec.id] || 0) < 100)) {
-          P().video[sec.id] = Math.round(pct > 97 ? 100 : pct);
-          $('#vpct').textContent = P().video[sec.id] + '%';
-          if (Date.now() - last > 15000) { last = Date.now(); saveProgress(); } else storeLocal();
+      // Бейне 5 секундтық бөліктерге бөлінеді; тек шынымен ойнатылған бөліктер есептеледі (алға айналдыру есептелмейді)
+      const B = 5;
+      let last = 0, prevT = null;
+      const mark = (from, to) => {
+        const n = Math.ceil(v.duration / B);
+        let bits = String(P().vb[sec.id] || '').padEnd(n, '0').slice(0, n).split('');
+        for (let i = Math.floor(from / B); i <= Math.min(n - 1, Math.floor(to / B)); i++) bits[i] = '1';
+        P().vb[sec.id] = bits.join('');
+        const pct = Math.round(bits.filter(x => x === '1').length / n * 100);
+        if (pct > (P().video[sec.id] || 0)) {
+          const was = (P().video[sec.id] || 0) >= VIDEO_REQ;
+          P().video[sec.id] = pct;
+          $('#vpct').textContent = pct + '%';
+          if (!was && pct >= VIDEO_REQ) { toast('Бейнесабақ көрілді ✓'); saveProgress(true); }
+          else if (Date.now() - last > 15000) { last = Date.now(); saveProgress(); } else storeLocal();
         }
+      };
+      v.addEventListener('timeupdate', () => {
+        if (!v.duration || v.seeking) return;
+        const t = v.currentTime;
+        if (prevT !== null && t > prevT && t - prevT < 1.5) mark(prevT, t);
+        prevT = t;
       });
+      v.addEventListener('seeking', () => { prevT = null; });
+      v.addEventListener('seeked', () => { prevT = v.currentTime; });
       v.addEventListener('pause', () => saveProgress());
-      v.addEventListener('ended', () => { P().video[sec.id] = 100; saveProgress(true); toast('Бейнесабақ аяқталды ✓'); });
+      v.addEventListener('ended', () => { saveProgress(true); if ((P().video[sec.id] || 0) < VIDEO_REQ) toast('Бейненің ' + (P().video[sec.id] || 0) + '% көрілді. Өткізіп жіберілген бөліктерді көріңіз.', 4000); });
     }
   };
 
@@ -364,7 +413,9 @@
     if (needLogin()) return;
     const { t, s: sec, si, ti } = T;
     if (!sectionUnlocked(si)) { location.hash = '#/section/' + sec.id; return; }
-    if (!P().viewed[t.id]) { P().viewed[t.id] = new Date().toISOString(); saveProgress(); }
+    const textLen = t.blocks.reduce((n, b) => n + (b.x || '').length + (b.lines || []).join('').length + (b.rows || []).flat().join('').length, 0);
+    const needSec = Math.max(30, Math.min(120, Math.round(textLen / 40))); // оқуға кететін ең аз уақыт
+    let readSec = 0, reachedEnd = false;
     const tab = (q && q.tab) || 'theory';
     const prev = ti > 0 ? '#/topic/' + sec.topics[ti - 1].id : '#/section/' + sec.id;
     const next = ti < sec.topics.length - 1 ? '#/topic/' + sec.topics[ti + 1].id : '#/trainer/' + sec.id;
@@ -388,7 +439,28 @@
       if (k === 'theory') {
         body.innerHTML = `<div class="lesson"><div class="meta-box"><div><b>Бағалау критерийі:</b> ${esc(t.crit)}</div>
           <div><b>Жоспар:</b><ol class="plan-list">${t.plan.map(p => '<li>' + esc(p) + '</li>').join('')}</ol></div></div>
-          ${renderBlocks(t.blocks)}</div>`;
+          ${renderBlocks(t.blocks)}</div><div class="read-end" id="readEnd"></div>`;
+        const box = $('#readEnd');
+        const upd = () => {
+          box.className = 'read-end ' + (P().viewed[t.id] ? 'ok' : '');
+          box.innerHTML = P().viewed[t.id] ? '✅ <b>Тақырыптың теориясы оқылды.</b> Енді презентацияны қарап, келесі тақырыпқа өтіңіз.'
+            : `📖 Тақырып «оқылды» деп белгілену үшін теорияны соңына дейін мұқият оқыңыз. ${readSec < needSec ? `Қалған уақыт: <b>${needSec - readSec} сек</b>` : 'Беттің соңына жетіңіз.'}`;
+        };
+        upd();
+        if (!P().viewed[t.id] && 'IntersectionObserver' in window) {
+          const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) reachedEnd = true; });
+          io.observe(box);
+        } else reachedEnd = true;
+        const timer = setInterval(() => {
+          if (!document.body.contains(box)) return clearInterval(timer);
+          if (P().viewed[t.id]) return clearInterval(timer);
+          if (document.visibilityState === 'visible') readSec++;
+          if (readSec >= needSec && reachedEnd) {
+            P().viewed[t.id] = new Date().toISOString(); saveProgress(true); toast('Тақырып оқылды ✓');
+            const side = $('.side'); if (side) { side.outerHTML = sidebar(sec, t.id); bindSide(); }
+          }
+          upd();
+        }, 1000);
       } else if (k === 'slides') {
         body.innerHTML = '<div id="slidesHost"></div><p class="muted" style="margin-top:10px">Пернетақта: ← → слайдтарды ауыстыру, F – толық экран. Бөлімнің толық презентациясы: <a href="' + esc(META[sec.id].pptx) + '" download>PPTX жүктеу</a></p>';
         Slides.mount($('#slidesHost'), t, sec, si, () => { if (!P().slides[t.id]) { P().slides[t.id] = new Date().toISOString(); saveProgress(); } });
@@ -450,6 +522,15 @@
     const pool = (COURSE.tests[sec.id] || []).filter(q => typeof q.a === 'number').concat(window.EXTRA_TESTS[sec.id] || []);
     const N = Math.min(C.TEST_QUESTIONS, pool.length);
     const prevRes = P().tests[sec.id];
+    if (!isTeacher() && !reqStatus(sec).ok) {
+      app.innerHTML = `<div class="wrap"><div class="layout"><div>
+        <div class="crumbs"><a href="#/course">Курс</a> / <a href="#/section/${sec.id}">Бөлім ${si + 1}. ${esc(sec.title)}</a> / Тест</div>
+        <h1>🔒 Бөлім тесті әлі жабық</h1>
+        <p class="muted">Тестті тапсыру (және келесі бөлімді ашу) үшін алдымен төмендегі шарттардың барлығын орындаңыз.</p>
+        ${reqChecklist(sec)}</div>${sidebar(sec, 'test')}</div></div>`;
+      bindSide();
+      return;
+    }
     app.innerHTML = `<div class="wrap"><div class="layout"><div>
       <div class="crumbs"><a href="#/course">Курс</a> / <a href="#/section/${sec.id}">Бөлім ${si + 1}. ${esc(sec.title)}</a> / Тест</div>
       <h1>📝 Бөлім тесті: ОН ${esc(sec.id)}</h1>
@@ -550,11 +631,12 @@
       <div class="kpis"><div class="kpi"><div class="v">${pc}/${SECTIONS.length}</div><div class="l">Өткен бөлімдер</div></div>
         <div class="kpi"><div class="v" style="font-size:20px">${levelName(pc)}</div><div class="l">Деңгей</div></div>
         <div class="kpi"><div class="v">${Object.keys(P().viewed).length}/48</div><div class="l">Оқылған тақырыптар</div></div>
+        <div class="kpi"><div class="v">${Object.keys(P().slides).length}/48</div><div class="l">Қаралған презентациялар</div></div>
         <div class="kpi"><div class="v">${Object.keys(P().trainers).length}/7</div><div class="l">Орындалған тренажерлар</div></div></div>
-      <div class="tbl-wrap"><table class="stat"><thead><tr><th class="l">Бөлім</th><th>Тақырыптар</th><th>Бейне</th><th>Тренажер</th><th>Тест (үздік)</th><th>Әрекет</th><th>Күйі</th></tr></thead><tbody>
-      ${SECTIONS.map((s, i) => { const t = P().tests[s.id];
-        return `<tr><td class="l">${i + 1}. ${esc(s.title)}</td><td>${s.topics.filter(x => P().viewed[x.id]).length}/${s.topics.length}</td>
-          <td>${Math.round(P().video[s.id] || 0)}%</td><td>${P().trainers[s.id] ? '✅' : '—'}</td>
+      <div class="tbl-wrap"><table class="stat"><thead><tr><th class="l">Бөлім</th><th>Теория</th><th>Презентация</th><th>Бейне</th><th>Тренажер</th><th>Тест (үздік)</th><th>Әрекет</th><th>Күйі</th></tr></thead><tbody>
+      ${SECTIONS.map((s, i) => { const t = P().tests[s.id], q = reqStatus(s);
+        return `<tr><td class="l">${i + 1}. ${esc(s.title)}</td><td>${q.theory}/${q.total}</td><td>${q.slides}/${q.total}</td>
+          <td>${q.video}% ${q.videoOk ? '✅' : ''}</td><td>${q.trainer ? '✅' : '—'}</td>
           <td>${t ? `<span class="cell g${grade(t.best)}">${t.best}%</span>` : '<span class="cell na">—</span>'}</td><td>${t ? t.attempts : 0}</td>
           <td>${sectionPassed(s) ? '<span class="badge ok">Өтті</span>' : sectionUnlocked(i) ? '<span class="badge go">Ашық</span>' : '<span class="badge lock">🔒</span>'}</td></tr>`; }).join('')}
       </tbody></table></div></div>`;
@@ -590,10 +672,12 @@
 
   function studentStats(st) {
     const p = normProgress(st.progress);
-    const row = { st, p, passed: 0, avg: 0, viewed: Object.keys(p.viewed).length, trainers: Object.keys(p.trainers).length, sec: {} };
+    const row = { st, p, passed: 0, avg: 0, viewed: 0, slides: 0, videos: 0, trainers: 0, sec: {}, req: {} };
     let sum = 0, n = 0;
     SECTIONS.forEach(s => {
-      const t = p.tests[s.id];
+      const t = p.tests[s.id], rq = reqStatus(s, p);
+      row.req[s.id] = rq;
+      row.viewed += rq.theory; row.slides += rq.slides; if (rq.videoOk) row.videos++; if (rq.trainer) row.trainers++;
       row.sec[s.id] = t || null;
       if (t && t.passed) row.passed++;
       if (t) { sum += t.best || 0; n++; }
@@ -607,7 +691,22 @@
     const rows = (data.students || []).map(studentStats);
     const attempts = data.attempts || [];
     const groups = Array.from(new Set(rows.map(r => r.st.group))).sort();
-    let sortKey = 'name', sortDir = 1, gFilter = '', q = '';
+    let sortKey = 'name', sortDir = 1, gFilter = '', q = '', view = 'test';
+    const VIEWS = [['test', '📝 Тест'], ['theory', '📖 Теория'], ['slides', '🖥 Презентация'], ['video', '🎬 Бейне'], ['trainer', '🎮 Тренажер'], ['all', 'Барлығы']];
+    const TOT = SECTIONS.reduce((n, s) => n + s.topics.length, 0);
+    const frac = (a, b) => `<span class="cell ${a >= b ? 'g5' : a === 0 ? 'g2' : 'g3'}">${a}/${b}</span>`;
+    function secCell(r, s) {
+      const t = r.sec[s.id], q = r.req[s.id];
+      const testC = t ? `<span class="cell g${grade(t.best)}" title="${t.attempts} әрекет">${t.passed ? '✓ ' : ''}${t.best}%</span>` : '<span class="cell na">—</span>';
+      const vidC = `<span class="cell ${q.videoOk ? 'g5' : q.video ? 'g3' : 'g2'}">${q.video}%</span>`;
+      const trC = q.trainer ? '<span class="cell g5">✓</span>' : '<span class="cell g2">✗</span>';
+      if (view === 'theory') return frac(q.theory, q.total);
+      if (view === 'slides') return frac(q.slides, q.total);
+      if (view === 'video') return vidC;
+      if (view === 'trainer') return trC;
+      if (view === 'all') return `<div style="display:grid;gap:2px;font-size:11px" title="Теория · Бейне · Тренажер · Тест">📖${frac(q.theory, q.total)} 🎬${vidC} 🎮${trC} 📝${testC}</div>`;
+      return testC;
+    }
     app.innerHTML = `<div class="wrap">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <div><div class="crumbs">Оқытушы панелі</div><h1 style="margin:0">📊 Студенттер статистикасы</h1></div>
@@ -616,15 +715,18 @@
       ${!API.remote ? '<div class="box warn" style="margin-top:16px"><div class="t">Демо режим</div><div>Сервер (API_URL) қосылмаған: мұнда тек осы браузерде тіркелген студенттер көрінеді. Барлық студенттің деректерін бір жерде жинау үшін НҰСҚАУЛЫҚ.md бойынша Google Sheets серверін қосыңыз.</div></div>' : ''}
       <div class="kpis" id="kpis"></div>
       <div class="two-col" style="margin-bottom:10px">
-        <div class="card"><h3 style="margin-top:0">Бөлімдер бойынша тест тапсырғандар</h3><div id="chSec"></div></div>
+        <div class="card"><h3 style="margin-top:0" id="chSecT">Бөлімдер бойынша тест тапсырғандар</h3><div id="chSec"></div></div>
         <div class="card"><h3 style="margin-top:0">Топтар бойынша орташа үлгерім</h3><div id="chGrp"></div></div></div>
       <h2>Студенттер тізімі</h2>
       <div class="filters"><select class="inp" id="fg"><option value="">Барлық топтар</option>${groups.map(g => `<option>${esc(g)}</option>`).join('')}</select>
         <input class="inp" id="fq" placeholder="Аты-жөні бойынша іздеу…"><button class="btn small" id="gRen">✏️ Топ атауын өзгерту</button><span class="muted" id="fcount"></span></div>
+      <div class="filters"><span class="muted">Бөлім бағандарында көрсету:</span><div class="view-sel" id="vsel">
+        ${VIEWS.map(([k, n]) => `<button data-v="${k}" class="${k === view ? 'on' : ''}">${n}</button>`).join('')}</div></div>
       <div class="tbl-wrap"><table class="stat"><thead><tr>
         <th class="l" data-k="name">Аты-жөні ⇅</th><th data-k="group">Тобы ⇅</th><th data-k="passed">Деңгей ⇅</th>
         ${SECTIONS.map(s => `<th data-k="s${s.id}" title="${esc(s.title)}">ОН ${s.id}</th>`).join('')}
-        <th data-k="avg">Орташа ⇅</th><th data-k="viewed">Тақырып ⇅</th><th data-k="last">Соңғы кіру ⇅</th></tr></thead><tbody id="tb"></tbody></table></div>
+        <th data-k="avg">Тест орт. ⇅</th><th data-k="viewed" title="Оқылған теория">📖 Теория ⇅</th><th data-k="slides" title="Қаралған презентациялар">🖥 Презент. ⇅</th>
+        <th data-k="videos" title="Толық көрілген бейнелер">🎬 Бейне ⇅</th><th data-k="trainers" title="Орындалған тренажерлар">🎮 Тренажер ⇅</th><th data-k="last">Соңғы кіру ⇅</th></tr></thead><tbody id="tb"></tbody></table></div>
       <h2>Соңғы тест әрекеттері</h2>
       <div class="tbl-wrap" style="max-height:420px;overflow:auto"><table class="stat"><thead><tr><th class="l">Уақыты</th><th class="l">Студент</th><th>Тобы</th><th>Бөлім</th><th>Нәтиже</th><th>Өтті</th></tr></thead>
         <tbody id="ab"></tbody></table></div></div>`;
@@ -641,9 +743,19 @@
         <div class="kpi"><div class="v">${(list.reduce((a, r) => a + r.passed, 0) / n).toFixed(1)}</div><div class="l">Орташа өткен бөлім (7-ден)</div></div>
         <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.avg, 0) / n)}%</div><div class="l">Тесттің орташа нәтижесі</div></div>
         <div class="kpi"><div class="v">${list.filter(r => r.passed === SECTIONS.length).length}</div><div class="l">Курсты толық аяқтағандар</div></div>
-        <div class="kpi"><div class="v">${active7}</div><div class="l">Соңғы 7 күнде белсенді</div></div>`;
+        <div class="kpi"><div class="v">${active7}</div><div class="l">Соңғы 7 күнде белсенді</div></div>
+        <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.viewed, 0) / n / TOT * 100)}%</div><div class="l">📖 Теорияның орташа оқылуы</div></div>
+        <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.slides, 0) / n / TOT * 100)}%</div><div class="l">🖥 Презентациялардың қаралуы</div></div>
+        <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.videos, 0) / n / SECTIONS.length * 100)}%</div><div class="l">🎬 Бейнелердің толық көрілуі</div></div>
+        <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.trainers, 0) / n / SECTIONS.length * 100)}%</div><div class="l">🎮 Тренажерлардың орындалуы</div></div>`;
+      const chT = { test: 'Бөлімдер бойынша тест тапсырғандар', theory: 'Бөлімнің теориясын толық оқығандар', slides: 'Бөлімнің презентацияларын толық қарағандар',
+        video: 'Бөлімнің бейнесін көргендер (≥' + VIDEO_REQ + '%)', trainer: 'Тренажерді орындағандар', all: 'Тестке рұқсат шарттарын орындағандар' }[view];
+      $('#chSecT').textContent = chT;
+      const done = (r, s) => { const q = r.req[s.id];
+        return view === 'theory' ? q.theoryOk : view === 'slides' ? q.slides === q.total : view === 'video' ? q.videoOk : view === 'trainer' ? q.trainer
+          : view === 'all' ? q.ok : !!(r.sec[s.id] && r.sec[s.id].passed); };
       $('#chSec').innerHTML = SECTIONS.map(s => {
-        const c = list.filter(r => r.sec[s.id] && r.sec[s.id].passed).length;
+        const c = list.filter(r => done(r, s)).length;
         const pct = list.length ? Math.round(c / list.length * 100) : 0;
         return `<div class="chart-row"><span>ОН ${s.id} ${META[s.id].icon}</span><div class="bar"><i style="width:${pct}%"></i></div><b>${c}</b></div>`;
       }).join('');
@@ -657,7 +769,12 @@
         if (sortKey === 'name') return (r.st.surname + ' ' + r.st.name).toLowerCase();
         if (sortKey === 'group') return r.st.group;
         if (sortKey === 'last') return r.st.lastActive ? new Date(r.st.lastActive).getTime() : 0;
-        if (sortKey[0] === 's') { const t = r.sec[sortKey.slice(1)]; return t ? t.best : -1; }
+        if (sortKey[0] === 's' && sortKey !== 'slides') {
+          const id = sortKey.slice(1), t = r.sec[id], q = r.req[id];
+          if (view === 'theory') return q.theory; if (view === 'slides') return q.slides;
+          if (view === 'video') return q.video; if (view === 'trainer') return q.trainer ? 1 : 0;
+          return t ? t.best : -1;
+        }
         return r[sortKey];
       };
       list.sort((a, b) => { const x = key(a), y = key(b); return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
@@ -665,10 +782,10 @@
       $('#tb').innerHTML = list.map((r, i) => `<tr data-login="${esc(r.st.login)}" style="cursor:pointer">
         <td class="l"><b>${esc(r.st.surname)} ${esc(r.st.name)}</b></td><td>${esc(r.st.group)}</td>
         <td><span class="lvl">${r.passed}/${SECTIONS.length}</span><div class="muted" style="font-size:11px">${levelName(r.passed)}</div></td>
-        ${SECTIONS.map(s => { const t = r.sec[s.id];
-          return `<td>${t ? `<span class="cell g${grade(t.best)}" title="${t.attempts} әрекет">${t.passed ? '✓ ' : ''}${t.best}%</span>` : '<span class="cell na">—</span>'}</td>`; }).join('')}
-        <td><b>${r.avg ? r.avg + '%' : '—'}</b></td><td>${r.viewed}/48</td><td class="muted">${fmtDate(r.st.lastActive)}</td></tr>`).join('')
-        || `<tr><td colspan="${SECTIONS.length + 6}" class="muted" style="padding:24px">Әзірге тіркелген студенттер жоқ</td></tr>`;
+        ${SECTIONS.map(s => `<td>${secCell(r, s)}</td>`).join('')}
+        <td><b>${r.avg ? r.avg + '%' : '—'}</b></td><td>${frac(r.viewed, TOT)}</td><td>${frac(r.slides, TOT)}</td>
+        <td>${frac(r.videos, SECTIONS.length)}</td><td>${frac(r.trainers, SECTIONS.length)}</td><td class="muted">${fmtDate(r.st.lastActive)}</td></tr>`).join('')
+        || `<tr><td colspan="${SECTIONS.length + 9}" class="muted" style="padding:24px">Әзірге тіркелген студенттер жоқ</td></tr>`;
       $$('#tb tr[data-login]').forEach(tr => tr.onclick = () => details(rows.find(r => r.st.login === tr.dataset.login)));
       const al = attempts.filter(a => (!gFilter || a.group === gFilter) && (!q || String(a.fio).toLowerCase().includes(q)));
       $('#ab').innerHTML = al.slice().reverse().slice(0, 300).map(a => `<tr><td class="l muted">${fmtDate(a.time)}</td><td class="l">${esc(a.fio)}</td><td>${esc(a.group)}</td>
@@ -681,11 +798,20 @@
       const m = modal(`<h2 style="margin-top:0">${esc(st.surname)} ${esc(st.name)}</h2>
         <p class="muted">Тобы: <b>${esc(st.group)}</b> · Логин: <b>${esc(st.login)}</b> · Тіркелген: ${fmtDate(st.registered)} · Соңғы кіру: ${fmtDate(st.lastActive)}</p>
         <p>Деңгей: <b>${r.passed}/${SECTIONS.length} бөлім – ${levelName(r.passed)}</b> · Тесттің орташа нәтижесі: <b>${r.avg}%</b></p>
-        <div class="tbl-wrap"><table class="stat"><thead><tr><th class="l">Бөлім</th><th>Тақырып</th><th>Бейне</th><th>Тренажер</th><th>Тест</th><th>Әрекет</th></tr></thead><tbody>
-        ${SECTIONS.map(s => { const t = p.tests[s.id]; return `<tr><td class="l">ОН ${s.id}</td><td>${s.topics.filter(x => p.viewed[x.id]).length}/${s.topics.length}</td>
-          <td>${Math.round(p.video[s.id] || 0)}%</td><td>${p.trainers[s.id] ? '✅' : '—'}</td>
+        <div class="tbl-wrap"><table class="stat"><thead><tr><th class="l">Бөлім</th><th>📖 Теория</th><th>🖥 Презент.</th><th>🎬 Бейне</th><th>🎮 Тренажер</th><th>Тестке рұқсат</th><th>📝 Тест</th><th>Әрекет</th></tr></thead><tbody>
+        ${SECTIONS.map(s => { const t = p.tests[s.id], q = r.req[s.id]; return `<tr><td class="l">ОН ${s.id}</td><td>${frac(q.theory, q.total)}</td><td>${frac(q.slides, q.total)}</td>
+          <td><span class="cell ${q.videoOk ? 'g5' : q.video ? 'g3' : 'g2'}">${q.video}%</span></td><td>${q.trainer ? '✅' : '❌'}</td><td>${q.ok ? '✅' : '🔒'}</td>
           <td>${t ? `<span class="cell g${grade(t.best)}">${t.passed ? '✓ ' : ''}${t.best}%</span>` : '—'}</td><td>${t ? t.attempts : 0}</td></tr>`; }).join('')}
         </tbody></table></div>
+        <h3>Орындалмағандар</h3>
+        <div style="max-height:260px;overflow:auto">${SECTIONS.map(s => { const q = r.req[s.id];
+          const items = [];
+          if (q.unread.length) items.push(`<div class="miss"><b>Оқылмаған теория (${q.unread.length}):</b> ${q.unread.map(t => esc(t.id + ' ' + shortTitle(t.title))).join('; ')}</div>`);
+          if (q.noSlides.length) items.push(`<div class="miss"><b>Қаралмаған презентация (${q.noSlides.length}):</b> ${q.noSlides.map(t => esc(t.id)).join(', ')}</div>`);
+          if (!q.videoOk) items.push(`<div class="miss"><b>Бейне:</b> ${q.video}% көрілген (${VIDEO_REQ}% керек)</div>`);
+          if (!q.trainer) items.push('<div class="miss"><b>Тренажер:</b> орындалмаған</div>');
+          return items.length ? `<div style="margin-bottom:8px"><b>ОН ${s.id}. ${esc(s.title)}</b>${items.join('')}</div>` : '';
+        }).join('') || '<p style="color:var(--ok)">Барлық материал меңгерілген ✓</p>'}</div>
         <h3>Тест әрекеттері</h3>
         <div style="max-height:200px;overflow:auto">${myAtt.map(a => `<div class="muted" style="font-size:14px">${fmtDate(a.time)} — ОН ${esc(a.section)}: <b style="color:var(--text)">${a.percent}%</b> ${a.passed ? '✅' : '❌'}</div>`).join('') || '<span class="muted">Жоқ</span>'}</div>
         <h3>Деректерін өзгерту</h3>
@@ -742,15 +868,19 @@
         } catch (ex) { $('#rgErr', m.el).textContent = 'Байланыс қатесі: ' + ex.message; b.disabled = false; b.textContent = 'Өзгерту'; }
       };
     };
+    $$('#vsel button').forEach(b => b.onclick = () => { view = b.dataset.v; $$('#vsel button').forEach(x => x.classList.toggle('on', x === b)); draw(); });
     $('#fg').onchange = e => { gFilter = e.target.value; draw(); };
     $('#fq').oninput = e => { q = e.target.value.trim().toLowerCase(); draw(); };
     $$('th[data-k]').forEach(th => th.onclick = () => { const k = th.dataset.k; if (sortKey === k) sortDir *= -1; else { sortKey = k; sortDir = k === 'name' || k === 'group' ? 1 : -1; } draw(); });
     $('#tRef').onclick = () => routes.teacher();
     $('#tOut').onclick = () => { S.teacher = null; sessionStorage.removeItem('ip_teacher'); location.hash = '#/'; renderTop(); };
     $('#tCsv').onclick = () => {
-      const head = ['Тегі', 'Аты', 'Тобы', 'Логин', 'Өткен бөлімдер', 'Деңгей'].concat(SECTIONS.map(s => 'ОН ' + s.id + ' (%)'), ['Орташа %', 'Оқылған тақырыптар', 'Тренажерлар', 'Соңғы кіру']);
+      const head = ['Тегі', 'Аты', 'Тобы', 'Логин', 'Өткен бөлімдер', 'Деңгей']
+        .concat(...SECTIONS.map(s => ['ОН ' + s.id + ' тест %', 'ОН ' + s.id + ' теория', 'ОН ' + s.id + ' презентация', 'ОН ' + s.id + ' бейне %', 'ОН ' + s.id + ' тренажер']),
+          ['Тест орташа %', 'Оқылған теория', 'Қаралған презентация', 'Көрілген бейне', 'Тренажерлар', 'Соңғы кіру']);
       const lines = [head].concat(filtered().map(r => [r.st.surname, r.st.name, r.st.group, r.st.login, r.passed, levelName(r.passed)]
-        .concat(SECTIONS.map(s => r.sec[s.id] ? r.sec[s.id].best : ''), [r.avg, r.viewed, r.trainers, fmtDate(r.st.lastActive)])));
+        .concat(...SECTIONS.map(s => { const q = r.req[s.id]; return [r.sec[s.id] ? r.sec[s.id].best : '', q.theory + '/' + q.total, q.slides + '/' + q.total, q.video, q.trainer ? 'Иә' : 'Жоқ']; }),
+          [r.avg, r.viewed + '/' + TOT, r.slides + '/' + TOT, r.videos + '/' + SECTIONS.length, r.trainers + '/' + SECTIONS.length, fmtDate(r.st.lastActive)])));
       const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
