@@ -34,6 +34,8 @@ function doPost(e) {
       case 'teacher':   return out_(teacher_(req));
       case 'resetPass': return out_(resetPass_(req));
       case 'deleteStudent': return out_(deleteStudent_(req));
+      case 'updateStudent': return out_(updateStudent_(req));
+      case 'renameGroup':   return out_(renameGroup_(req));
       default:          return out_({ ok: false, error: 'Белгісіз әрекет' });
     }
   } catch (err) {
@@ -162,6 +164,52 @@ function resetPass_(req) {
   if (r < 0) return { ok: false, error: 'Студент табылмады' };
   sh.getRange(r, 2).setValue(req.passHash);
   return { ok: true };
+}
+
+// Оқытушы студенттің тегін, атын, тобын өзгертеді
+function updateStudent_(req) {
+  if (!teacherOk_(req)) return { ok: false, error: 'Рұқсат жоқ' };
+  const sh = sheet_('Students', STUDENT_HEADERS);
+  const login = clean_(req.login, 40).toLowerCase();
+  const r = findRow_(sh, login);
+  if (r < 0) return { ok: false, error: 'Студент табылмады' };
+  const surname = clean_(req.surname), name = clean_(req.name), group = clean_(req.group, 30).toUpperCase();
+  if (!surname || !name || !group) return { ok: false, error: 'Барлық өрісті толтырыңыз' };
+  const old = sh.getRange(r, 3, 1, 3).getValues()[0];
+  sh.getRange(r, 3, 1, 3).setValues([[surname, name, group]]);
+  // тест журналындағы аты-жөні мен тобын да жаңарту
+  const ash = sheet_('Attempts', ATTEMPT_HEADERS);
+  const al = ash.getLastRow();
+  if (al > 1) {
+    const rng = ash.getRange(2, 2, al - 1, 3), vals = rng.getValues();
+    let changed = false;
+    vals.forEach(function (v) { if (String(v[0]).toLowerCase() === login) { v[1] = surname + ' ' + name; v[2] = group; changed = true; } });
+    if (changed) rng.setValues(vals);
+  }
+  return { ok: true, old: old };
+}
+
+// Оқытушы бүкіл топтың атауын өзгертеді (барлық студентте және тест журналында)
+function renameGroup_(req) {
+  if (!teacherOk_(req)) return { ok: false, error: 'Рұқсат жоқ' };
+  const from = clean_(req.from, 30).toUpperCase(), to = clean_(req.to, 30).toUpperCase();
+  if (!from || !to) return { ok: false, error: 'Топ атауын жазыңыз' };
+  let count = 0;
+  const sh = sheet_('Students', STUDENT_HEADERS);
+  const last = sh.getLastRow();
+  if (last > 1) {
+    const rng = sh.getRange(2, 5, last - 1, 1), vals = rng.getValues();
+    vals.forEach(function (v) { if (String(v[0]).toUpperCase() === from) { v[0] = to; count++; } });
+    rng.setValues(vals);
+  }
+  const ash = sheet_('Attempts', ATTEMPT_HEADERS);
+  const al = ash.getLastRow();
+  if (al > 1) {
+    const rng = ash.getRange(2, 4, al - 1, 1), vals = rng.getValues();
+    vals.forEach(function (v) { if (String(v[0]).toUpperCase() === from) v[0] = to; });
+    rng.setValues(vals);
+  }
+  return { ok: true, count: count };
 }
 
 function deleteStudent_(req) {

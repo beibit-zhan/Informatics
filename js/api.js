@@ -108,6 +108,27 @@
       case 'deleteStudent':
         if (body.tlogin !== C.DEMO_TEACHER_LOGIN || body.tpass !== C.DEMO_TEACHER_PASS) return { ok: false, error: 'Рұқсат жоқ' };
         delete users[login]; lsSet(LS_USERS, users); return { ok: true };
+      case 'updateStudent': {
+        if (body.tlogin !== C.DEMO_TEACHER_LOGIN || body.tpass !== C.DEMO_TEACHER_PASS) return { ok: false, error: 'Рұқсат жоқ' };
+        const u = users[login]; if (!u) return { ok: false, error: 'Студент табылмады' };
+        u.surname = String(body.surname).trim(); u.name = String(body.name).trim(); u.group = String(body.group).trim().toUpperCase();
+        lsSet(LS_USERS, users);
+        const att = lsGet(LS_ATT, []);
+        att.forEach(a => { if (a.login === login) { a.fio = u.surname + ' ' + u.name; a.group = u.group; } });
+        lsSet(LS_ATT, att);
+        return { ok: true };
+      }
+      case 'renameGroup': {
+        if (body.tlogin !== C.DEMO_TEACHER_LOGIN || body.tpass !== C.DEMO_TEACHER_PASS) return { ok: false, error: 'Рұқсат жоқ' };
+        const from = String(body.from).trim().toUpperCase(), to = String(body.to).trim().toUpperCase();
+        let count = 0;
+        Object.values(users).forEach(u => { if (String(u.group).toUpperCase() === from) { u.group = to; count++; } });
+        lsSet(LS_USERS, users);
+        const att = lsGet(LS_ATT, []);
+        att.forEach(a => { if (String(a.group).toUpperCase() === from) a.group = to; });
+        lsSet(LS_ATT, att);
+        return { ok: true, count };
+      }
     }
     return { ok: false, error: 'Белгісіз әрекет' };
   }
@@ -137,6 +158,8 @@
     async resetPass(tlogin, tpass, login, newPass) {
       return call({ action: 'resetPass', tlogin, tpass, login, passHash: await passHash(login, newPass) });
     },
-    deleteStudent: (tlogin, tpass, login) => call({ action: 'deleteStudent', tlogin, tpass, login })
+    deleteStudent: (tlogin, tpass, login) => call({ action: 'deleteStudent', tlogin, tpass, login }),
+    updateStudent: (tlogin, tpass, login, d) => call({ action: 'updateStudent', tlogin, tpass, login, surname: d.surname, name: d.name, group: d.group }),
+    renameGroup: (tlogin, tpass, from, to) => call({ action: 'renameGroup', tlogin, tpass, from, to })
   };
 })();

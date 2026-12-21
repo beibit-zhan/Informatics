@@ -620,7 +620,7 @@
         <div class="card"><h3 style="margin-top:0">Топтар бойынша орташа үлгерім</h3><div id="chGrp"></div></div></div>
       <h2>Студенттер тізімі</h2>
       <div class="filters"><select class="inp" id="fg"><option value="">Барлық топтар</option>${groups.map(g => `<option>${esc(g)}</option>`).join('')}</select>
-        <input class="inp" id="fq" placeholder="Аты-жөні бойынша іздеу…"><span class="muted" id="fcount"></span></div>
+        <input class="inp" id="fq" placeholder="Аты-жөні бойынша іздеу…"><button class="btn small" id="gRen">✏️ Топ атауын өзгерту</button><span class="muted" id="fcount"></span></div>
       <div class="tbl-wrap"><table class="stat"><thead><tr>
         <th class="l" data-k="name">Аты-жөні ⇅</th><th data-k="group">Тобы ⇅</th><th data-k="passed">Деңгей ⇅</th>
         ${SECTIONS.map(s => `<th data-k="s${s.id}" title="${esc(s.title)}">ОН ${s.id}</th>`).join('')}
@@ -688,9 +688,26 @@
         </tbody></table></div>
         <h3>Тест әрекеттері</h3>
         <div style="max-height:200px;overflow:auto">${myAtt.map(a => `<div class="muted" style="font-size:14px">${fmtDate(a.time)} — ОН ${esc(a.section)}: <b style="color:var(--text)">${a.percent}%</b> ${a.passed ? '✅' : '❌'}</div>`).join('') || '<span class="muted">Жоқ</span>'}</div>
+        <h3>Деректерін өзгерту</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input class="inp" id="eS" value="${esc(st.surname)}" placeholder="Тегі" style="max-width:170px">
+          <input class="inp" id="eN" value="${esc(st.name)}" placeholder="Аты" style="max-width:170px">
+          <input class="inp" id="eG" value="${esc(st.group)}" placeholder="Тобы" list="grpList" style="max-width:170px">
+          <datalist id="grpList">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist>
+          <button class="btn primary" id="eSave">Сақтау</button></div>
         <h3>Басқару</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input class="inp" id="np" placeholder="Жаңа құпиясөз" style="max-width:220px">
           <button class="btn" id="rp">Құпиясөзді өзгерту</button><button class="btn danger" id="del">Студентті өшіру</button></div><div class="err" id="merr"></div>`);
+      $('#eSave', m.el).onclick = async () => {
+        const d = { surname: $('#eS', m.el).value.trim(), name: $('#eN', m.el).value.trim(), group: $('#eG', m.el).value.trim().toUpperCase() };
+        if (!d.surname || !d.name || !d.group) { $('#merr', m.el).textContent = 'Барлық өрісті толтырыңыз'; return; }
+        const b = $('#eSave', m.el); b.disabled = true; b.textContent = 'Сақталуда…';
+        try {
+          const res = await API.updateStudent(S.teacher.login, S.teacher.pass, st.login, d);
+          if (res.ok) { m.close(); toast('Студенттің деректері өзгертілді'); routes.teacher(); }
+          else { $('#merr', m.el).textContent = res.error; b.disabled = false; b.textContent = 'Сақтау'; }
+        } catch (ex) { $('#merr', m.el).textContent = 'Байланыс қатесі: ' + ex.message; b.disabled = false; b.textContent = 'Сақтау'; }
+      };
       $('#rp', m.el).onclick = async () => {
         const np = $('#np', m.el).value.trim(); if (np.length < 4) { $('#merr', m.el).textContent = 'Кемінде 4 таңба'; return; }
         const res = await API.resetPass(S.teacher.login, S.teacher.pass, st.login, np);
@@ -702,6 +719,29 @@
         if (res.ok) { m.close(); toast('Өшірілді'); routes.teacher(); } else $('#merr', m.el).textContent = res.error;
       };
     }
+    $('#gRen').onclick = () => {
+      if (!groups.length) { toast('Әзірге топтар жоқ'); return; }
+      const m = modal(`<h2 style="margin-top:0">✏️ Топ атауын өзгерту</h2>
+        <p class="muted">Таңдалған топтағы барлық студенттің тобы және тест журналындағы жазбалар жаңа атауға ауыстырылады. Екі топты біріктіру үшін жаңа атау ретінде бар топтың атауын жазыңыз.</p>
+        <div class="field"><label>Қазіргі топ</label><select class="inp" id="rgFrom">${groups.map(g => `<option ${g === gFilter ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+        <div class="field"><label>Жаңа атауы</label><input class="inp" id="rgTo" maxlength="30" placeholder="Мысалы: ЕТ-9-26-2"></div>
+        <div class="err" id="rgErr"></div><button class="btn primary" id="rgOk">Өзгерту</button>`);
+      const cnt = () => rows.filter(r => r.st.group === $('#rgFrom', m.el).value).length;
+      $('#rgTo', m.el).value = $('#rgFrom', m.el).value;
+      $('#rgFrom', m.el).onchange = () => { $('#rgTo', m.el).value = $('#rgFrom', m.el).value; };
+      $('#rgOk', m.el).onclick = async () => {
+        const from = $('#rgFrom', m.el).value, to = $('#rgTo', m.el).value.trim().toUpperCase();
+        if (!to) { $('#rgErr', m.el).textContent = 'Жаңа атауды жазыңыз'; return; }
+        if (to === from) { $('#rgErr', m.el).textContent = 'Атау өзгермеді'; return; }
+        if (!confirm(`«${from}» тобындағы ${cnt()} студенттің тобы «${to}» болып өзгертіледі. Жалғастырасыз ба?`)) return;
+        const b = $('#rgOk', m.el); b.disabled = true; b.textContent = 'Өзгертілуде…';
+        try {
+          const res = await API.renameGroup(S.teacher.login, S.teacher.pass, from, to);
+          if (res.ok) { m.close(); toast(`Топ атауы өзгертілді (${res.count} студент)`); routes.teacher(); }
+          else { $('#rgErr', m.el).textContent = res.error; b.disabled = false; b.textContent = 'Өзгерту'; }
+        } catch (ex) { $('#rgErr', m.el).textContent = 'Байланыс қатесі: ' + ex.message; b.disabled = false; b.textContent = 'Өзгерту'; }
+      };
+    };
     $('#fg').onchange = e => { gFilter = e.target.value; draw(); };
     $('#fq').oninput = e => { q = e.target.value.trim().toLowerCase(); draw(); };
     $$('th[data-k]').forEach(th => th.onclick = () => { const k = th.dataset.k; if (sortKey === k) sortDir *= -1; else { sortKey = k; sortDir = k === 'name' || k === 'group' ? 1 : -1; } draw(); });
@@ -739,6 +779,9 @@
   if (S.user) {
     API.loginHash(S.user.login, S.user.passHash).then(r => {
       if (!r.ok) { toast('Сессия ескірді, қайта кіріңіз'); logout(); return; }
+      // оқытушы аты-жөнін не тобын өзгертсе, жаңа мәндерді алу
+      ['surname', 'name', 'group'].forEach(k => { if (r.profile[k]) S.user[k] = r.profile[k]; });
+      renderTop();
       const before = JSON.stringify(S.progress);
       S.progress = mergeProgress(S.progress, r.profile.progress || {});
       if (JSON.stringify(S.progress) !== before) { storeLocal(); router(); }
