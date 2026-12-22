@@ -15,7 +15,7 @@ window.Slides = (function () {
       <h2>${esc(topic.title)}</h2><div class="body" style="opacity:.85">${esc(topic.type)}</div></div><div class="deco"></div>`);
     slides.push(`<div class="kicker">Сабақ жоспары</div><h2>Бүгін не үйренеміз?</h2>
       <div class="body"><ul>${topic.plan.map(p => '<li>' + esc(p) + '</li>').join('')}</ul>
-      <p style="margin-top:1em;opacity:.8"><b style="color:#f5b301">Бағалау критерийі:</b> ${esc(firstSentences(topic.crit, 260))}</p></div>`);
+      <p style="margin-top:1em;opacity:.8"><b style="color:#7ed957">Бағалау критерийі:</b> ${esc(firstSentences(topic.crit, 260))}</p></div>`);
 
     // блоктарды тақырыпшалар бойынша топтау
     const groups = [];
@@ -46,7 +46,7 @@ window.Slides = (function () {
           slides.push(`<div class="kicker">${esc(gr.h)}</div><h2>Кесте</h2><div class="body"><table><tr>${rows[0].map(c => '<th>' + esc(c) + '</th>').join('')}</tr>
             ${rows.slice(1).map(r => '<tr>' + r.map(c => '<td>' + esc(firstSentences(c, 110)) + '</td>').join('') + '</tr>').join('')}</table></div>`);
         } else if (e.k === 'code') {
-          slides.push(`<div class="kicker">${esc(gr.h)}</div><h2>Код мысалы</h2><div class="body"><pre style="background:#0a1022;padding:.8em;border-radius:10px;overflow:hidden;font-size:.8em">${esc(e.b.x.split('\n').slice(0, 14).join('\n'))}</pre></div>`);
+          slides.push(`<div class="kicker">${esc(gr.h)}</div><h2>Код мысалы</h2><div class="body"><pre style="background:#0e1011;padding:.8em;border-radius:10px;overflow:hidden;font-size:.8em">${esc(e.b.x.split('\n').slice(0, 14).join('\n'))}</pre></div>`);
         } else {
           const l = e.b.lines.slice();
           const title = l.length > 1 && l[0].length < 40 ? l.shift() : (e.k === 'warn' ? 'Назар аударыңыз!' : 'Мысал');

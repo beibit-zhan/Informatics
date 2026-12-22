@@ -253,7 +253,7 @@
     const pc = passedCount();
     app.innerHTML = `<div class="wrap">
       <section class="hero hex-bg"><div class="glow"></div>
-        <div class="crumbs" style="color:#c9d2ee">ЖБП 6 · 06120100 «Есептеу техникасы және ақпараттық желілер»</div>
+        <div class="crumbs" style="color:#cdd4d8">ЖБП 6 · 06120100 «Есептеу техникасы және ақпараттық желілер»</div>
         <h1>«${esc(C.COURSE_TITLE)}» пәні бойынша онлайн оқыту платформасы</h1>
         <p>7 бөлім, 48 тақырып: анимациялық бейнесабақтар, интерактивті презентациялар, тренажерлар және бөлім тесттері. Әр бөлім алдыңғы бөлімнің тестін тапсырғаннан кейін ашылады.</p>
         <div class="cta">${S.user ? `<a class="btn primary" href="#/course">Оқуды жалғастыру →</a><a class="btn" href="#/profile">Менің нәтижем</a>`

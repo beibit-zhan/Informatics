@@ -433,11 +433,11 @@ window.Trainers = (function () {
     let pos = 0;
     function drawGraph(msg) {
       g.innerHTML = `<svg class="graph" viewBox="0 0 300 250" style="width:100%;max-width:460px;background:var(--bg2);border-radius:12px">
-        ${E.map(([a, c]) => `<line x1="${N[a][0]}" y1="${N[a][1]}" x2="${N[c][0]}" y2="${N[c][1]}" stroke="#4a5a8a" stroke-width="2"/>`).join('')}
+        ${E.map(([a, c]) => `<line x1="${N[a][0]}" y1="${N[a][1]}" x2="${N[c][0]}" y2="${N[c][1]}" stroke="#5a656c" stroke-width="2"/>`).join('')}
         ${Object.keys(N).map(k => { const idx = order.indexOf(k), vis = idx < pos;
-          return `<g data-n="${k}"><circle cx="${N[k][0]}" cy="${N[k][1]}" r="18" fill="${vis ? '#3ecf8e' : '#1a2444'}" stroke="#f5b301" stroke-width="2"/>
-          <text x="${N[k][0]}" y="${N[k][1] + 5}" text-anchor="middle" fill="${vis ? '#0a0f1f' : '#e8ecf8'}" font-weight="700" pointer-events="none">${k}</text>
-          ${vis ? `<text x="${N[k][0] + 20}" y="${N[k][1] - 14}" fill="#f5b301" font-size="11" pointer-events="none">${idx + 1}</text>` : ''}</g>`; }).join('')}</svg>
+          return `<g data-n="${k}"><circle cx="${N[k][0]}" cy="${N[k][1]}" r="18" fill="${vis ? '#3ecf8e' : '#2a2f33'}" stroke="#7ed957" stroke-width="2"/>
+          <text x="${N[k][0]}" y="${N[k][1] + 5}" text-anchor="middle" fill="${vis ? '#0d1f05' : '#eceff1'}" font-weight="700" pointer-events="none">${k}</text>
+          ${vis ? `<text x="${N[k][0] + 20}" y="${N[k][1] - 14}" fill="#f3bd3a" font-size="11" pointer-events="none">${idx + 1}</text>` : ''}</g>`; }).join('')}</svg>
         <p>Реттілік: <b>${order.slice(0, pos).join(' → ') || '—'}</b></p><p id="gm">${msg || ''}</p><button class="btn small" id="gr">Қайтадан</button>`;
       $$('[data-n]', g).forEach(n => n.onclick = () => {
         const k = n.dataset.n;
