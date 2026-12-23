@@ -349,3 +349,13 @@ footer { border-top: 1px solid var(--line); background: var(--bg2); }
 .view-sel button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
 .miss { font-size: 13px; color: var(--muted); margin: 2px 0 6px; }
 .miss b { color: var(--bad); }
+
+/* ===== Прокторинг ===== */
+.pr-cnt { white-space: nowrap; font-weight: 700; color: var(--muted); }
+.pr-cnt.bad { color: var(--bad); }
+body.pr-on .topbar, body.pr-on footer, body.pr-on .side, body.pr-on .crumbs { display: none; }
+body.pr-on .test-bar { top: 0; }
+body.pr-on .layout { grid-template-columns: minmax(0, 1fr); }
+body.pr-on #testHost { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+body.pr-away #testHost { filter: blur(14px); }
+@media print { body.pr-on { display: none; } }

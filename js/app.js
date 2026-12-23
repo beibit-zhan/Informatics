@@ -37,7 +37,7 @@
     progress: null,
     teacher: null // {login, pass}
   };
-  function emptyProgress() { return { viewed: {}, video: {}, vb: {}, trainers: {}, tests: {}, slides: {}, unlocked: {} }; }
+  function emptyProgress() { return { viewed: {}, video: {}, vb: {}, trainers: {}, tests: {}, slides: {}, unlocked: {}, proctor: {} }; }
   function normProgress(p) { const e = emptyProgress(); p = p || {}; Object.keys(e).forEach(k => { if (!p[k] || typeof p[k] !== 'object') p[k] = {}; }); return p; }
   function loadSession() {
     try { const u = JSON.parse(localStorage.getItem('ip_user')); if (u && u.login) S.user = u; } catch (e) {}
@@ -51,7 +51,7 @@
   }
   function mergeProgress(a, b) { // екі прогресті біріктіру (ең жақсы нәтиже сақталады)
     a = normProgress(JSON.parse(JSON.stringify(a || {}))); b = normProgress(b);
-    ['viewed', 'trainers', 'slides'].forEach(k => Object.keys(b[k]).forEach(id => { if (!a[k][id]) a[k][id] = b[k][id]; }));
+    ['viewed', 'trainers', 'slides', 'proctor'].forEach(k => Object.keys(b[k]).forEach(id => { if (!a[k][id]) a[k][id] = b[k][id]; }));
     Object.keys(b.video).forEach(id => { a.video[id] = Math.max(a.video[id] || 0, b.video[id] || 0); });
     Object.keys(b.vb).forEach(id => { // бейненің көрілген бөліктері (5 секундтық бөліктер, '1' – көрілген)
       const x = String(a.vb[id] || ''), y = String(b.vb[id] || ''), n = Math.max(x.length, y.length);
@@ -542,12 +542,118 @@
         <p><b>${N}</b> сұрақ, әрқайсысында бір дұрыс жауап. Сұрақтар мен жауап нұсқалары әр әрекетте араласады.</p>
         <p>Келесі бөлім ашылуы үшін кемінде <b>${C.PASS_PERCENT}%</b> жинау қажет. Әрекет саны шектелмеген, ең жақсы нәтиже сақталады.</p>
         ${prevRes ? `<p>Сіздің үздік нәтижеңіз: <b>${prevRes.best}%</b> (${prevRes.attempts} әрекет) ${prevRes.passed ? '<span class="badge ok">✓ Өтті</span>' : ''}</p>` : ''}
+        ${PR_ON ? `<div class="box warn"><div class="t">🛡 Тест бақылаумен өтеді (камерасыз)</div><div>
+          <p style="margin:0 0 6px">Басқа қойындыға, терезеге немесе қолданбаға өту – беттен шығу болып есептеледі.</p>
+          <ul style="margin:0;padding-left:20px"><li>${PR_MAX > 2 ? `${PR_MAX - 1} ретке дейін` : '1-рет'} – ескерту.</li><li><b>${PR_MAX}-рет – тест тоқтатылады, нәтижесі 0%.</b></li>
+          <li>Тест кезінде бетті жапсаңыз немесе жаңартсаңыз, тест бірден тоқтатылады.</li><li>Мәтінді көшіруге болмайды. Барлық шығу оқытушыға көрінеді.</li></ul>
+          <p style="margin:6px 0 0">Бастамас бұрын басқа терезелерді жауып, телефонда хабарламалар мен қоңырауларды өшіріңіз.</p></div></div>` : ''}
         ${isTeacher() && !S.user ? '<p class="muted">Оқытушы режимі: нәтиже сақталмайды.</p>' : ''}
         <button class="btn primary" id="startT">Тестті бастау</button></div></div>
       </div>${sidebar(sec, 'test')}</div></div>`;
     bindSide();
     $('#startT').onclick = () => runTest(sec, si, pool, N);
   };
+  /* ---------- Прокторинг (камерасыз) ----------
+     Тест кезінде беттен шығу бақыланады: басқа қойынды, басқа терезе, бетті жабу/жаңарту.
+     1-шығу – ескерту, C.PROCTOR_MAX_EXITS-ші шығу – тест тоқтатылады (0%).
+     Бұзушылықтар P().proctor ішінде сақталып, прогреспен бірге серверге жіберіледі. */
+  const PR_ON = C.PROCTORING !== false, PR_MAX = C.PROCTOR_MAX_EXITS || 2, PR_KEY = 'ip_proctor_active';
+  const PR_KIND = { tab: 'басқа қойындыға өтті немесе бетті жасырды', win: 'басқа терезеге өтті', nav: 'тест бетінен кетті', close: 'бетті жапты немесе жаңартты' };
+  let PR = null;
+  function recordAttempt(sid, correct, total, pct, passed) {
+    if (!S.user) return;
+    const old = P().tests[sid] || { best: 0, attempts: 0, passed: false };
+    P().tests[sid] = { best: Math.max(old.best || 0, pct), attempts: (old.attempts || 0) + 1, passed: old.passed || passed, last: new Date().toISOString() };
+    storeLocal();
+    API.attempt(S.user.login, S.user.passHash, P(), { section: sid, correct, total, percent: pct, passed })
+      .then(r => { if (!r.ok) toast('Нәтижені серверге сақтау қатесі: ' + r.error, 4000); })
+      .catch(() => toast('Интернет байланысы жоқ – нәтиже кейін сақталады', 4000));
+  }
+  function proctorLog(x, end) { // x: {id, sec, e: [[уақыты, түрі, секунд]], c}
+    if (!S.user || (!end && !x.e.length && !x.c)) return;
+    const log = P().proctor;
+    log[x.id] = { s: x.sec, e: x.e, c: x.c || 0, end: end ? 1 : 0 };
+    Object.keys(log).sort().slice(0, -40).forEach(k => delete log[k]); // соңғы 40 жазба
+  }
+  function proctorStart(sec, total, onEnd) {
+    const x = { id: new Date().toISOString(), sec: sec.id, e: [], c: 0, total, login: S.user ? S.user.login : '' };
+    let away = false, awayAt = 0, blurT = null, holdUntil = 0, box = null;
+    const mark = () => { if (!x.login) return; try { localStorage.setItem(PR_KEY, JSON.stringify(Object.assign({ ts: Date.now() }, x))); sessionStorage.setItem(PR_KEY, x.id); } catch (e) {} };
+    const leave = kind => {
+      if (away || PR !== api) return;
+      away = true; awayAt = Date.now(); x.e.push([new Date().toISOString(), kind, 0]); mark();
+      if (x.e.length >= PR_MAX) { api.end(); return; }
+      warn();
+    };
+    const back = () => {
+      clearTimeout(blurT); document.body.classList.remove('pr-away');
+      if (!away) return;
+      away = false; x.e[x.e.length - 1][2] = Math.round((Date.now() - awayAt) / 1000); mark();
+    };
+    const warn = () => {
+      if (box) box.remove();
+      box = document.createElement('div'); box.className = 'modal-bg pr-box';
+      box.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true"><h2 style="margin-top:0">⚠️ Сіз тест бетінен шықтыңыз</h2>
+        <p>Беттен шығу: <b>${x.e.length} / ${PR_MAX}</b>. Бұл жазылып, оқытушыға көрінеді.</p>
+        <p><b>Тағы ${PR_MAX - x.e.length} рет шықсаңыз, тест тоқтатылып, нәтижесі 0% болады.</b></p>
+        <button class="btn primary">Түсіндім, тестті жалғастыру</button></div>`;
+      document.body.appendChild(box);
+      const b = $('button', box); b.onclick = () => { box.remove(); box = null; }; b.focus();
+      const c = $('#prCnt'); if (c) { c.textContent = `🛡 Беттен шығу: ${x.e.length} / ${PR_MAX}`; c.classList.add('bad'); }
+    };
+    const onVis = () => document.hidden ? leave('tab') : back();
+    const onBlur = () => {
+      document.body.classList.add('pr-away'); clearTimeout(blurT);
+      // 1 секундтан қысқа жоғалту (хабарлама, жүйелік терезе) есептелмейді
+      blurT = setTimeout(() => { if (!document.hasFocus() && Date.now() > holdUntil) leave('win'); }, 1000);
+    };
+    const onUnload = e => { holdUntil = Date.now() + 8000; e.preventDefault(); e.returnValue = ''; };
+    const block = e => { e.preventDefault(); if (e.type === 'copy' || e.type === 'cut') { x.c++; mark(); toast('Тест кезінде көшіруге болмайды'); } };
+    const onKey = e => { if ((e.ctrlKey || e.metaKey) && ['KeyP', 'KeyS', 'KeyU'].includes(e.code)) e.preventDefault(); };
+    const L = [[document, 'visibilitychange', onVis], [window, 'blur', onBlur], [window, 'focus', back], [window, 'beforeunload', onUnload],
+      [document, 'copy', block], [document, 'cut', block], [document, 'contextmenu', block], [document, 'dragstart', block], [document, 'keydown', onKey]];
+    L.forEach(([t, n, h]) => t.addEventListener(n, h));
+    document.body.classList.add('pr-on');
+    const beat = setInterval(mark, 5000);
+    const api = {
+      stop() { // тыңдаушыларды өшіру
+        if (PR !== api) return;
+        PR = null; clearInterval(beat); clearTimeout(blurT); if (box) box.remove();
+        L.forEach(([t, n, h]) => t.removeEventListener(n, h));
+        document.body.classList.remove('pr-on', 'pr-away');
+        localStorage.removeItem(PR_KEY); sessionStorage.removeItem(PR_KEY);
+      },
+      finish() { api.stop(); proctorLog(x, false); return x; },
+      end(kind) { // тестті тоқтату
+        if (PR !== api) return;
+        if (kind) x.e.push([new Date().toISOString(), kind, 0]);
+        api.stop(); proctorLog(x, true); recordAttempt(x.sec, 0, total, 0, false); onEnd(x, kind);
+      }
+    };
+    PR = api; mark();
+    return api;
+  }
+  // Тест кезінде бет жабылып немесе жаңартылып кетсе – келесі ашылғанда әрекет тоқтатылған болып жазылады
+  function proctorDetect() { // бет ашылғанда: аяқталмаған тест болса, «күтудегі» жазбаға көшіру
+    if (!S.user) return;
+    let x = null; try { x = JSON.parse(localStorage.getItem(PR_KEY)); } catch (e) {}
+    if (!x || x.login !== S.user.login) return;
+    if (sessionStorage.getItem(PR_KEY) !== x.id && Date.now() - x.ts < 90000) return; // тест басқа қойындыда жүріп жатыр
+    localStorage.setItem(PR_KEY + '_closed', JSON.stringify(x));
+    localStorage.removeItem(PR_KEY); sessionStorage.removeItem(PR_KEY);
+    toast(`ОН ${x.sec} тесті тоқтатылды: тест кезінде бет жабылды немесе жаңартылды`, 6000);
+  }
+  function proctorRecover() { // сервердегі прогрес біріктірілгеннен кейін шақырылады
+    let x = null; try { x = JSON.parse(localStorage.getItem(PR_KEY + '_closed')); } catch (e) {}
+    if (!x || !S.user || x.login !== S.user.login) return;
+    localStorage.removeItem(PR_KEY + '_closed');
+    if (P().proctor[x.id]) return;
+    x.e.push([new Date(x.ts).toISOString(), 'close', 0]);
+    proctorLog(x, true); recordAttempt(x.sec, 0, x.total, 0, false);
+  }
+  const prList = p => Object.keys(p.proctor || {}).sort().reverse().map(id => Object.assign({ id }, p.proctor[id])).filter(x => Array.isArray(x.e));
+  const prText = x => x.e.map(e => `${fmtDate(e[0])} – ${PR_KIND[e[1]] || ''}${e[2] ? ` (${e[2]} сек)` : ''}`).concat(x.c ? [`көшіруге әрекет: ${x.c}`] : []).map(esc).join('<br>');
+
   function runTest(sec, si, pool, N) {
     const qs = shuffle(pool).slice(0, N).map(q => {
       const idx = shuffle(q.o.map((_, i) => i));
@@ -555,10 +661,20 @@
     });
     const ans = new Array(qs.length).fill(-1);
     const host = $('#testHost');
-    host.innerHTML = `<div class="test-bar"><span id="cnt">0 / ${qs.length}</span><div class="progress"><i id="tbar" style="width:0"></i></div></div>
+    host.innerHTML = `<div class="test-bar">${PR_ON ? `<span class="pr-cnt" id="prCnt">🛡 Беттен шығу: 0 / ${PR_MAX}</span>` : ''}<span id="cnt">0 / ${qs.length}</span><div class="progress"><i id="tbar" style="width:0"></i></div></div>
       ${qs.map((q, i) => `<div class="q-card" data-i="${i}"><div class="qn">СҰРАҚ ${i + 1}</div><div class="qt">${esc(q.q)}</div>
         ${q.o.map((o, j) => `<div class="opt" data-j="${j}"><span class="l">${'ABCD'[j]}</span><span>${esc(o)}</span></div>`).join('')}</div>`).join('')}
       <div style="display:flex;gap:10px;align-items:center"><button class="btn primary" id="finish" disabled>Тестті аяқтау</button><span class="muted" id="left">Барлық сұраққа жауап беріңіз</span></div>`;
+    if (PR_ON) proctorStart(sec, qs.length, (x, kind) => {
+      if (kind === 'nav') { toast('Тест тоқтатылды: тест бетінен кеттіңіз. Нәтиже 0%', 6000); return; }
+      host.innerHTML = `<div class="card result fail"><div class="score">🛡 0%</div><h2>Тест тоқтатылды</h2>
+        <p>Сіз тест кезінде беттен <b>${x.e.length} рет</b> шықтыңыз. Бұл әрекеттің нәтижесі 0% болып жазылды және оқытушыға көрінеді.</p>
+        <p class="muted">Бұрынғы үздік нәтижеңіз сақталады. Басқа қойындылар мен хабарламаларды жауып, қайта тапсырыңыз.</p>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn primary" id="again">Қайта тапсыру</button>
+          <a class="btn" href="#/section/${sec.id}">Бөлімге оралу</a></div></div>`;
+      $('#again', host).onclick = () => runTest(sec, si, pool, N);
+      window.scrollTo(0, 0);
+    });
     $$('.q-card', host).forEach(card => {
       const i = +card.dataset.i;
       $$('.opt', card).forEach(o => o.onclick = () => {
@@ -576,14 +692,8 @@
       const pct = Math.round(correct / qs.length * 100);
       const passed = pct >= C.PASS_PERCENT;
       const wasUnlocked = si + 1 < SECTIONS.length && sectionUnlocked(si + 1);
-      if (S.user) {
-        const old = P().tests[sec.id] || { best: 0, attempts: 0, passed: false };
-        P().tests[sec.id] = { best: Math.max(old.best || 0, pct), attempts: (old.attempts || 0) + 1, passed: old.passed || passed, last: new Date().toISOString() };
-        storeLocal();
-        API.attempt(S.user.login, S.user.passHash, P(), { section: sec.id, correct, total: qs.length, percent: pct, passed })
-          .then(r => { if (!r.ok) toast('Нәтижені серверге сақтау қатесі: ' + r.error, 4000); })
-          .catch(() => toast('Интернет байланысы жоқ – нәтиже кейін сақталады', 4000));
-      }
+      if (PR) PR.finish();
+      recordAttempt(sec.id, correct, qs.length, pct, passed);
       // жауаптарды көрсету
       $$('.q-card', host).forEach((card, i) => {
         $$('.opt', card).forEach(o => {
@@ -687,6 +797,7 @@
       if (t) { sum += t.best || 0; n++; }
     });
     row.avg = n ? Math.round(sum / n) : 0;
+    row.pr = prList(p); row.prExits = row.pr.reduce((a, x) => a + x.e.length, 0); row.prEnds = row.pr.filter(x => x.end).length;
     row.overall = Math.round((row.passed / SECTIONS.length) * 100);
     return row;
   }
@@ -730,10 +841,14 @@
         <th class="l" data-k="name">Аты-жөні ⇅</th><th data-k="group">Тобы ⇅</th><th data-k="passed">Деңгей ⇅</th>
         ${SECTIONS.map(s => `<th data-k="s${s.id}" title="${esc(s.title)}">ОН ${s.id}</th>`).join('')}
         <th data-k="avg">Тест орт. ⇅</th><th data-k="viewed" title="Оқылған теория">📖 Теория ⇅</th><th data-k="slides" title="Қаралған презентациялар">🖥 Презент. ⇅</th>
-        <th data-k="videos" title="Толық көрілген бейнелер">🎬 Бейне ⇅</th><th data-k="trainers" title="Орындалған тренажерлар">🎮 Тренажер ⇅</th><th data-k="last">Соңғы кіру ⇅</th></tr></thead><tbody id="tb"></tbody></table></div>
+        <th data-k="videos" title="Толық көрілген бейнелер">🎬 Бейне ⇅</th><th data-k="trainers" title="Орындалған тренажерлар">🎮 Тренажер ⇅</th><th data-k="prExits" title="Тест кезінде беттен шығу саны">🛡 Шығу ⇅</th><th data-k="last">Соңғы кіру ⇅</th></tr></thead><tbody id="tb"></tbody></table></div>
       <h2>Соңғы тест әрекеттері</h2>
       <div class="tbl-wrap" style="max-height:420px;overflow:auto"><table class="stat"><thead><tr><th class="l">Уақыты</th><th class="l">Студент</th><th>Тобы</th><th>Бөлім</th><th>Нәтиже</th><th>Өтті</th></tr></thead>
-        <tbody id="ab"></tbody></table></div></div>`;
+        <tbody id="ab"></tbody></table></div>
+      <h2>🛡 Прокторинг: беттен шығулар</h2>
+      <p class="muted">Тест кезінде студент басқа қойындыға не терезеге өтсе, осында жазылады. ⛔ – тест тоқтатылған (${PR_MAX} рет шыққан немесе бетті жапқан).</p>
+      <div class="tbl-wrap" style="max-height:420px;overflow:auto"><table class="stat"><thead><tr><th class="l">Уақыты</th><th class="l">Студент</th><th>Тобы</th><th>Бөлім</th><th>Шығу</th><th>Нәтижесі</th><th class="l">Толығырақ</th></tr></thead>
+        <tbody id="pb"></tbody></table></div></div>`;
 
     const filtered = () => rows.filter(r => (!gFilter || r.st.group === gFilter) &&
       (!q || (r.st.surname + ' ' + r.st.name + ' ' + r.st.login).toLowerCase().includes(q)));
@@ -788,13 +903,18 @@
         <td><span class="lvl">${r.passed}/${SECTIONS.length}</span><div class="muted" style="font-size:11px">${levelName(r.passed)}</div></td>
         ${SECTIONS.map(s => `<td>${secCell(r, s)}</td>`).join('')}
         <td><b>${r.avg ? r.avg + '%' : '—'}</b></td><td>${frac(r.viewed, TOT)}</td><td>${frac(r.slides, TOT)}</td>
-        <td>${frac(r.videos, SECTIONS.length)}</td><td>${frac(r.trainers, SECTIONS.length)}</td><td class="muted">${fmtDate(r.st.lastActive)}</td></tr>`).join('')
-        || `<tr><td colspan="${SECTIONS.length + 9}" class="muted" style="padding:24px">Әзірге тіркелген студенттер жоқ</td></tr>`;
+        <td>${frac(r.videos, SECTIONS.length)}</td><td>${frac(r.trainers, SECTIONS.length)}</td>
+        <td>${r.prExits ? `<span class="cell ${r.prEnds ? 'g2' : 'g3'}" title="Тоқтатылған тест: ${r.prEnds}">${r.prExits}${r.prEnds ? ' · ⛔' + r.prEnds : ''}</span>` : '<span class="cell na">0</span>'}</td><td class="muted">${fmtDate(r.st.lastActive)}</td></tr>`).join('')
+        || `<tr><td colspan="${SECTIONS.length + 10}" class="muted" style="padding:24px">Әзірге тіркелген студенттер жоқ</td></tr>`;
       $$('#tb tr[data-login]').forEach(tr => tr.onclick = () => details(rows.find(r => r.st.login === tr.dataset.login)));
       const al = attempts.filter(a => (!gFilter || a.group === gFilter) && (!q || String(a.fio).toLowerCase().includes(q)));
       $('#ab').innerHTML = al.slice().reverse().slice(0, 300).map(a => `<tr><td class="l muted">${fmtDate(a.time)}</td><td class="l">${esc(a.fio)}</td><td>${esc(a.group)}</td>
         <td>ОН ${esc(a.section)}</td><td><span class="cell g${grade(a.percent)}">${a.correct}/${a.total} · ${a.percent}%</span></td><td>${a.passed ? '✅' : '❌'}</td></tr>`).join('')
         || '<tr><td colspan="6" class="muted">Әрекеттер жоқ</td></tr>';
+      $('#pb').innerHTML = [].concat(...list.map(r => r.pr.map(x => ({ r, x })))).sort((a, b) => a.x.id < b.x.id ? 1 : -1).slice(0, 300)
+        .map(({ r, x }) => `<tr><td class="l muted">${fmtDate(x.id)}</td><td class="l">${esc(r.st.surname)} ${esc(r.st.name)}</td><td>${esc(r.st.group)}</td><td>ОН ${esc(x.s)}</td>
+        <td><span class="cell ${x.end ? 'g2' : 'g3'}">${x.e.length}</span></td><td>${x.end ? '⛔ тоқтатылды' : 'аяқтады'}</td><td class="l muted" style="font-size:13px">${prText(x)}</td></tr>`).join('')
+        || '<tr><td colspan="7" class="muted">Беттен шығу тіркелмеген</td></tr>';
     }
     function details(r) {
       const st = r.st, p = r.p;
@@ -822,6 +942,8 @@
         }).join('') || '<p style="color:var(--ok)">Барлық материал меңгерілген ✓</p>'}</div>
         <h3>Тест әрекеттері</h3>
         <div style="max-height:200px;overflow:auto">${myAtt.map(a => `<div class="muted" style="font-size:14px">${fmtDate(a.time)} — ОН ${esc(a.section)}: <b style="color:var(--text)">${a.percent}%</b> ${a.passed ? '✅' : '❌'}</div>`).join('') || '<span class="muted">Жоқ</span>'}</div>
+        <h3>🛡 Прокторинг</h3>
+        <div style="max-height:200px;overflow:auto">${r.pr.map(x => `<div class="muted" style="font-size:14px;margin-bottom:8px"><b style="color:var(--text)">ОН ${esc(x.s)} – ${x.end ? '⛔ тест тоқтатылды' : 'тест аяқталды'}, шығу: ${x.e.length}</b><br>${prText(x)}</div>`).join('') || '<span class="muted">Беттен шығу тіркелмеген</span>'}</div>
         <h3>Деректерін өзгерту</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <input class="inp" id="eS" value="${esc(st.surname)}" placeholder="Тегі" style="max-width:170px">
@@ -916,10 +1038,10 @@
     $('#tCsv').onclick = () => {
       const head = ['Тегі', 'Аты', 'Тобы', 'Логин', 'Өткен бөлімдер', 'Деңгей']
         .concat(...SECTIONS.map(s => ['ОН ' + s.id + ' тест %', 'ОН ' + s.id + ' теория', 'ОН ' + s.id + ' презентация', 'ОН ' + s.id + ' бейне %', 'ОН ' + s.id + ' тренажер']),
-          ['Тест орташа %', 'Оқылған теория', 'Қаралған презентация', 'Көрілген бейне', 'Тренажерлар', 'Соңғы кіру']);
+          ['Тест орташа %', 'Оқылған теория', 'Қаралған презентация', 'Көрілген бейне', 'Тренажерлар', 'Беттен шығу', 'Тоқтатылған тест', 'Соңғы кіру']);
       const lines = [head].concat(filtered().map(r => [r.st.surname, r.st.name, r.st.group, r.st.login, r.passed, levelName(r.passed)]
         .concat(...SECTIONS.map(s => { const q = r.req[s.id]; return [r.sec[s.id] ? r.sec[s.id].best : '', q.theory + '/' + q.total, q.slides + '/' + q.total, q.video, q.trainer ? 'Иә' : 'Жоқ']; }),
-          [r.avg, r.viewed + '/' + TOT, r.slides + '/' + TOT, r.videos + '/' + SECTIONS.length, r.trainers + '/' + SECTIONS.length, fmtDate(r.st.lastActive)])));
+          [r.avg, r.viewed + '/' + TOT, r.slides + '/' + TOT, r.videos + '/' + SECTIONS.length, r.trainers + '/' + SECTIONS.length, r.prExits, r.prEnds, fmtDate(r.st.lastActive)])));
       const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -930,6 +1052,7 @@
 
   /* ================= Маршрутизатор ================= */
   function router() {
+    if (PR) PR.end('nav'); // тест кезінде басқа бетке өту
     const h = location.hash.replace(/^#\/?/, '');
     const [path, qs] = h.split('?');
     const q = Object.fromEntries(new URLSearchParams(qs || ''));
@@ -942,6 +1065,7 @@
   window.addEventListener('hashchange', router);
   window.addEventListener('beforeunload', () => storeLocal());
   loadSession();
+  proctorDetect();
   renderTop();
   router();
   // сервердегі прогресті жаңарту (басқа құрылғыда оқыған болса)
@@ -954,8 +1078,9 @@
       const before = JSON.stringify(S.progress);
       S.progress = mergeProgress(S.progress, r.profile.progress || {});
       S.progress.unlocked = (r.profile.progress || {}).unlocked || {}; // оқытушы ашқан бөлімдер – серверден
-      if (JSON.stringify(S.progress) !== before) { storeLocal(); router(); }
+      proctorRecover();
+      if (JSON.stringify(S.progress) !== before) { storeLocal(); if (!PR) router(); }
       saveProgress();
-    }).catch(() => {});
+    }).catch(() => proctorRecover());
   }
 })();
