@@ -802,11 +802,25 @@
     return row;
   }
 
+  // Кестеде «6.4» санға не күнге айналып кетсе де, бөлім нөмірін қалпына келтіру
+  function secId(v) {
+    const t = String(v == null ? '' : v).replace(',', '.');
+    if (/^\d+\.\d+$/.test(t)) return t;
+    const d = new Date(new Date(t).getTime() + 432e5);
+    return isNaN(d) ? t : d.getDate() + '.' + (d.getMonth() + 1);
+  }
+  const TF = { group: '', sec: '', q: '', view: 'test' }; // оқытушы сүзгілері (бет жаңарғанда сақталады)
+
   function renderTeacher(data) {
     const rows = (data.students || []).map(studentStats);
-    const attempts = data.attempts || [];
+    const attempts = (data.attempts || []).map(a => Object.assign({}, a, { section: secId(a.section) }));
     const groups = Array.from(new Set(rows.map(r => r.st.group))).sort();
-    let sortKey = 'name', sortDir = 1, gFilter = '', q = '', view = 'test';
+    if (!groups.includes(TF.group)) TF.group = '';
+    let sortKey = 'name', sortDir = 1, gFilter = TF.group, sFilter = TF.sec, q = TF.q.toLowerCase(), view = TF.view;
+    const curSec = () => SECTIONS.find(s => s.id === sFilter) || null;
+    const secOpen = (r, s) => naturalUnlocked(SECTIONS.indexOf(s), r.p) || !!r.p.unlocked[s.id];
+    const secPr = (r, s) => r.pr.filter(x => !s || x.s === s.id);
+    const exits = l => l.reduce((a, x) => a + x.e.length, 0);
     const VIEWS = [['test', '📝 Тест'], ['theory', '📖 Теория'], ['slides', '🖥 Презентация'], ['video', '🎬 Бейне'], ['trainer', '🎮 Тренажер'], ['all', 'Барлығы']];
     const TOT = SECTIONS.reduce((n, s) => n + s.topics.length, 0);
     const frac = (a, b) => `<span class="cell ${a >= b ? 'g5' : a === 0 ? 'g2' : 'g3'}">${a}/${b}</span>`;
@@ -828,20 +842,21 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="tRef">↻ Жаңарту</button><button class="btn" id="tCsv">⬇ Excel (CSV)</button>
         <a class="btn" href="#/course">Курсты қарау</a><button class="btn danger" id="tOut">Шығу</button></div></div>
       ${!API.remote ? '<div class="box warn" style="margin-top:16px"><div class="t">Демо режим</div><div>Сервер (API_URL) қосылмаған: мұнда тек осы браузерде тіркелген студенттер көрінеді. Барлық студенттің деректерін бір жерде жинау үшін НҰСҚАУЛЫҚ.md бойынша Google Sheets серверін қосыңыз.</div></div>' : ''}
+      <div class="card tfilter"><div class="filters">
+        <label>Топ<select class="inp" id="fg"><option value="">Барлық топтар</option>${groups.map(g => `<option ${g === gFilter ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
+        <label>Бөлім<select class="inp" id="fs"><option value="">Барлық бөлімдер</option>${SECTIONS.map((s, i) => `<option value="${s.id}" ${s.id === sFilter ? 'selected' : ''}>${i + 1}. ОН ${s.id} – ${esc(s.title)}</option>`).join('')}</select></label>
+        <label>Студент<input class="inp" id="fq" value="${esc(TF.q)}" placeholder="Аты-жөні бойынша іздеу…"></label>
+        <button class="btn small" id="fClr">✕ Сүзгіні тазалау</button><span class="muted" id="fcount"></span></div>
+        <div id="gOpen"></div></div>
       <div class="kpis" id="kpis"></div>
       <div class="two-col" style="margin-bottom:10px">
         <div class="card"><h3 style="margin-top:0" id="chSecT">Бөлімдер бойынша тест тапсырғандар</h3><div id="chSec"></div></div>
-        <div class="card"><h3 style="margin-top:0">Топтар бойынша орташа үлгерім</h3><div id="chGrp"></div></div></div>
+        <div class="card"><h3 style="margin-top:0" id="chGrpT">Топтар бойынша орташа үлгерім</h3><div id="chGrp"></div></div></div>
       <h2>Студенттер тізімі</h2>
-      <div class="filters"><select class="inp" id="fg"><option value="">Барлық топтар</option>${groups.map(g => `<option>${esc(g)}</option>`).join('')}</select>
-        <input class="inp" id="fq" placeholder="Аты-жөні бойынша іздеу…"><button class="btn small" id="gRen">✏️ Топ атауын өзгерту</button><button class="btn small" id="gUnl">🔓 Топқа бөлім ашу</button><span class="muted" id="fcount"></span></div>
-      <div class="filters"><span class="muted">Бөлім бағандарында көрсету:</span><div class="view-sel" id="vsel">
+      <div class="filters"><button class="btn small" id="gRen">✏️ Топ атауын өзгерту</button><button class="btn small" id="gUnl">🔓 Бөлім ашу / жабу</button></div>
+      <div class="filters" id="vwrap"><span class="muted">Бөлім бағандарында көрсету:</span><div class="view-sel" id="vsel">
         ${VIEWS.map(([k, n]) => `<button data-v="${k}" class="${k === view ? 'on' : ''}">${n}</button>`).join('')}</div></div>
-      <div class="tbl-wrap"><table class="stat"><thead><tr>
-        <th class="l" data-k="name">Аты-жөні ⇅</th><th data-k="group">Тобы ⇅</th><th data-k="passed">Деңгей ⇅</th>
-        ${SECTIONS.map(s => `<th data-k="s${s.id}" title="${esc(s.title)}">ОН ${s.id}</th>`).join('')}
-        <th data-k="avg">Тест орт. ⇅</th><th data-k="viewed" title="Оқылған теория">📖 Теория ⇅</th><th data-k="slides" title="Қаралған презентациялар">🖥 Презент. ⇅</th>
-        <th data-k="videos" title="Толық көрілген бейнелер">🎬 Бейне ⇅</th><th data-k="trainers" title="Орындалған тренажерлар">🎮 Тренажер ⇅</th><th data-k="prExits" title="Тест кезінде беттен шығу саны">🛡 Шығу ⇅</th><th data-k="last">Соңғы кіру ⇅</th></tr></thead><tbody id="tb"></tbody></table></div>
+      <div class="tbl-wrap"><table class="stat"><thead id="th"></thead><tbody id="tb"></tbody></table></div>
       <h2>Соңғы тест әрекеттері</h2>
       <div class="tbl-wrap" style="max-height:420px;overflow:auto"><table class="stat"><thead><tr><th class="l">Уақыты</th><th class="l">Студент</th><th>Тобы</th><th>Бөлім</th><th>Нәтиже</th><th>Өтті</th></tr></thead>
         <tbody id="ab"></tbody></table></div>
@@ -854,40 +869,74 @@
       (!q || (r.st.surname + ' ' + r.st.name + ' ' + r.st.login).toLowerCase().includes(q)));
     function draw() {
       const list = filtered();
-      // KPI
+      const cs = curSec();
       const n = list.length || 1;
       const active7 = list.filter(r => r.st.lastActive && (Date.now() - new Date(r.st.lastActive)) < 7 * 864e5).length;
-      $('#kpis').innerHTML = `
-        <div class="kpi"><div class="v">${list.length}</div><div class="l">Студенттер${gFilter ? ' (' + esc(gFilter) + ')' : ''}</div></div>
-        <div class="kpi"><div class="v">${(list.reduce((a, r) => a + r.passed, 0) / n).toFixed(1)}</div><div class="l">Орташа өткен бөлім (7-ден)</div></div>
-        <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.avg, 0) / n)}%</div><div class="l">Тесттің орташа нәтижесі</div></div>
-        <div class="kpi"><div class="v">${list.filter(r => r.passed === SECTIONS.length).length}</div><div class="l">Курсты толық аяқтағандар</div></div>
-        <div class="kpi"><div class="v">${active7}</div><div class="l">Соңғы 7 күнде белсенді</div></div>
-        <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.viewed, 0) / n / TOT * 100)}%</div><div class="l">📖 Теорияның орташа оқылуы</div></div>
-        <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.slides, 0) / n / TOT * 100)}%</div><div class="l">🖥 Презентациялардың қаралуы</div></div>
-        <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.videos, 0) / n / SECTIONS.length * 100)}%</div><div class="l">🎬 Бейнелердің толық көрілуі</div></div>
-        <div class="kpi"><div class="v">${Math.round(list.reduce((a, r) => a + r.trainers, 0) / n / SECTIONS.length * 100)}%</div><div class="l">🎮 Тренажерлардың орындалуы</div></div>`;
-      const chT = { test: 'Бөлімдер бойынша тест тапсырғандар', theory: 'Бөлімнің теориясын толық оқығандар', slides: 'Бөлімнің презентацияларын толық қарағандар',
-        video: 'Бөлімнің бейнесін көргендер (≥' + VIDEO_REQ + '%)', trainer: 'Тренажерді орындағандар', all: 'Тестке рұқсат шарттарын орындағандар' }[view];
-      $('#chSecT').textContent = chT;
-      const done = (r, s) => { const q = r.req[s.id];
-        return view === 'theory' ? q.theoryOk : view === 'slides' ? q.slides === q.total : view === 'video' ? q.videoOk : view === 'trainer' ? q.trainer
-          : view === 'all' ? q.ok : !!(r.sec[s.id] && r.sec[s.id].passed); };
-      $('#chSec').innerHTML = SECTIONS.map(s => {
-        const c = list.filter(r => done(r, s)).length;
-        const pct = list.length ? Math.round(c / list.length * 100) : 0;
-        return `<div class="chart-row"><span>ОН ${s.id} ${META[s.id].icon}</span><div class="bar"><i style="width:${pct}%"></i></div><b>${c}</b></div>`;
-      }).join('');
-      $('#chGrp').innerHTML = groups.map(g => {
+      const share = f => Math.round(list.filter(f).length / n * 100) + '%';
+      const mean = f => Math.round(list.reduce((a, r) => a + f(r), 0) / n * 100) + '%';
+      const kpi = (v, l) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+      const stud = kpi(list.length, 'Студенттер' + (gFilter ? ' (' + esc(gFilter) + ')' : ''));
+      if (cs) {
+        const taken = list.filter(r => r.sec[cs.id]);
+        $('#kpis').innerHTML = [stud,
+          kpi(list.filter(r => secOpen(r, cs)).length, '🔓 Бөлім ашық студенттер'),
+          kpi(list.filter(r => r.sec[cs.id] && r.sec[cs.id].passed).length, '✓ Тесттен өткендер'),
+          kpi(taken.length ? Math.round(taken.reduce((a, r) => a + (r.sec[cs.id].best || 0), 0) / taken.length) + '%' : '—', '📝 Тесттің орташа нәтижесі'),
+          kpi(mean(r => r.req[cs.id].theory / cs.topics.length), '📖 Теорияның орташа оқылуы'),
+          kpi(mean(r => r.req[cs.id].slides / cs.topics.length), '🖥 Презентациялардың қаралуы'),
+          kpi(share(r => r.req[cs.id].videoOk), '🎬 Бейнені толық көргендер'),
+          kpi(share(r => r.req[cs.id].trainer), '🎮 Тренажерді орындағандар'),
+          kpi(list.reduce((a, r) => a + exits(secPr(r, cs)), 0), '🛡 Тесттен шығу саны')].join('');
+      } else {
+        $('#kpis').innerHTML = [stud,
+          kpi((list.reduce((a, r) => a + r.passed, 0) / n).toFixed(1), `Орташа өткен бөлім (${SECTIONS.length}-ден)`),
+          kpi(Math.round(list.reduce((a, r) => a + r.avg, 0) / n) + '%', 'Тесттің орташа нәтижесі'),
+          kpi(list.filter(r => r.passed === SECTIONS.length).length, 'Курсты толық аяқтағандар'),
+          kpi(active7, 'Соңғы 7 күнде белсенді'),
+          kpi(mean(r => r.viewed / TOT), '📖 Теорияның орташа оқылуы'),
+          kpi(mean(r => r.slides / TOT), '🖥 Презентациялардың қаралуы'),
+          kpi(mean(r => r.videos / SECTIONS.length), '🎬 Бейнелердің толық көрілуі'),
+          kpi(mean(r => r.trainers / SECTIONS.length), '🎮 Тренажерлардың орындалуы')].join('');
+      }
+      const bar = (label, c, of, txt, title) => { const pct = of ? Math.round(c / of * 100) : 0;
+        return `<div class="chart-row"><span title="${esc(title || label)}">${esc(label)}</span><div class="bar"><i style="width:${pct}%"></i></div><b>${txt == null ? pct + '%' : txt}</b></div>`; };
+      const done = (r, s, v) => { const x = r.req[s.id];
+        return v === 'theory' ? x.theoryOk : v === 'slides' ? x.slides === x.total : v === 'video' ? x.videoOk : v === 'trainer' ? x.trainer
+          : v === 'all' ? x.ok : !!(r.sec[s.id] && r.sec[s.id].passed); };
+      if (cs) {
+        $('#chSecT').textContent = `ОН ${cs.id}: толық орындағандар`;
+        $('#chSec').innerHTML = [['theory', '📖 Теория'], ['slides', '🖥 Презент.'], ['video', '🎬 Бейне'], ['trainer', '🎮 Тренажер'], ['test', '📝 Тест']]
+          .map(([v, l]) => { const c = list.filter(r => done(r, cs, v)).length; return bar(l, c, list.length, c); }).join('');
+      } else {
+        $('#chSecT').textContent = { test: 'Бөлімдер бойынша тест тапсырғандар', theory: 'Бөлімнің теориясын толық оқығандар', slides: 'Бөлімнің презентацияларын толық қарағандар',
+          video: 'Бөлімнің бейнесін көргендер (≥' + VIDEO_REQ + '%)', trainer: 'Тренажерді орындағандар', all: 'Тестке рұқсат шарттарын орындағандар' }[view];
+        $('#chSec').innerHTML = SECTIONS.map(s => { const c = list.filter(r => done(r, s, view)).length; return bar(`ОН ${s.id} ${META[s.id].icon}`, c, list.length, c, s.title); }).join('');
+      }
+      $('#chGrpT').textContent = cs ? `ОН ${cs.id} тестінен өткендер, топ бойынша` : 'Топтар бойынша орташа үлгерім';
+      $('#chGrp').innerHTML = groups.filter(g => !gFilter || g === gFilter).map(g => {
         const gr = rows.filter(r => r.st.group === g);
-        const pct = gr.length ? Math.round(gr.reduce((a, r) => a + r.overall, 0) / gr.length) : 0;
-        return `<div class="chart-row"><span title="${esc(g)}">${esc(g)}</span><div class="bar"><i style="width:${pct}%"></i></div><b>${pct}%</b></div>`;
+        return cs ? bar(g, gr.filter(r => done(r, cs, 'test')).length, gr.length) : bar(g, gr.reduce((a, r) => a + r.overall, 0), gr.length * 100);
       }).join('') || '<p class="muted">Әзірге деректер жоқ</p>';
+      drawOpen();
+      $('#vwrap').style.display = cs ? 'none' : '';
+      $('#th').innerHTML = cs ? `<tr><th class="l" data-k="name">Аты-жөні ⇅</th><th data-k="group">Тобы ⇅</th><th data-k="c_open">ОН ${cs.id} ⇅</th>
+        <th data-k="c_theory">📖 Теория ⇅</th><th data-k="c_slides">🖥 Презент. ⇅</th><th data-k="c_video">🎬 Бейне ⇅</th><th data-k="c_trainer">🎮 Тренажер ⇅</th>
+        <th data-k="c_test">📝 Тест ⇅</th><th data-k="c_att">Әрекет ⇅</th><th data-k="c_exits" title="Тест кезінде беттен шығу саны">🛡 Шығу ⇅</th><th data-k="last">Соңғы кіру ⇅</th></tr>` : `<tr>
+        <th class="l" data-k="name">Аты-жөні ⇅</th><th data-k="group">Тобы ⇅</th><th data-k="passed">Деңгей ⇅</th>
+        ${SECTIONS.map(s => `<th data-k="s${s.id}" title="${esc(s.title)}">ОН ${s.id}</th>`).join('')}
+        <th data-k="avg">Тест орт. ⇅</th><th data-k="viewed" title="Оқылған теория">📖 Теория ⇅</th><th data-k="slides" title="Қаралған презентациялар">🖥 Презент. ⇅</th>
+        <th data-k="videos" title="Толық көрілген бейнелер">🎬 Бейне ⇅</th><th data-k="trainers" title="Орындалған тренажерлар">🎮 Тренажер ⇅</th><th data-k="prExits" title="Тест кезінде беттен шығу саны">🛡 Шығу ⇅</th><th data-k="last">Соңғы кіру ⇅</th></tr>`;
+      $$('#th th').forEach(th => th.onclick = () => { const k = th.dataset.k; if (sortKey === k) sortDir *= -1; else { sortKey = k; sortDir = k === 'name' || k === 'group' ? 1 : -1; } draw(); });
       // кесте
       const key = r => {
         if (sortKey === 'name') return (r.st.surname + ' ' + r.st.name).toLowerCase();
         if (sortKey === 'group') return r.st.group;
         if (sortKey === 'last') return r.st.lastActive ? new Date(r.st.lastActive).getTime() : 0;
+        if (sortKey.startsWith('c_') && cs) {
+          const x = r.req[cs.id], t = r.sec[cs.id];
+          return { c_open: secOpen(r, cs) ? 1 : 0, c_theory: x.theory, c_slides: x.slides, c_video: x.video, c_trainer: x.trainer ? 1 : 0,
+            c_test: t ? t.best : -1, c_att: t ? t.attempts : 0, c_exits: exits(secPr(r, cs)) }[sortKey];
+        }
         if (sortKey[0] === 's' && sortKey !== 'slides') {
           const id = sortKey.slice(1), t = r.sec[id], q = r.req[id];
           if (view === 'theory') return q.theory; if (view === 'slides') return q.slides;
@@ -898,20 +947,27 @@
       };
       list.sort((a, b) => { const x = key(a), y = key(b); return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
       $('#fcount').textContent = list.length + ' студент';
-      $('#tb').innerHTML = list.map((r, i) => `<tr data-login="${esc(r.st.login)}" style="cursor:pointer">
+      const exC = l => { const e = exits(l), k = l.filter(x => x.end).length;
+        return e ? `<span class="cell ${k ? 'g2' : 'g3'}" title="Тоқтатылған тест: ${k}">${e}${k ? ' · ⛔' + k : ''}</span>` : '<span class="cell na">0</span>'; };
+      if (cs) $('#tb').innerHTML = list.map(r => { const x = r.req[cs.id], t = r.sec[cs.id]; return `<tr data-login="${esc(r.st.login)}" style="cursor:pointer">
+        <td class="l"><b>${esc(r.st.surname)} ${esc(r.st.name)}</b></td><td>${esc(r.st.group)}</td><td>${secOpen(r, cs) ? '<span class="badge ok">Ашық</span>' : '<span class="badge lock">🔒 Жабық</span>'}</td>
+        <td>${frac(x.theory, x.total)}</td><td>${frac(x.slides, x.total)}</td><td><span class="cell ${x.videoOk ? 'g5' : x.video ? 'g3' : 'g2'}">${x.video}%</span></td><td>${x.trainer ? '✅' : '❌'}</td>
+        <td>${t ? `<span class="cell g${grade(t.best)}">${t.passed ? '✓ ' : ''}${t.best}%</span>` : '<span class="cell na">—</span>'}</td><td>${t ? t.attempts : 0}</td><td>${exC(secPr(r, cs))}</td><td class="muted">${fmtDate(r.st.lastActive)}</td></tr>`; }).join('')
+        || '<tr><td colspan="11" class="muted" style="padding:24px">Бұл сүзгі бойынша студент табылмады</td></tr>';
+      else $('#tb').innerHTML = list.map((r, i) => `<tr data-login="${esc(r.st.login)}" style="cursor:pointer">
         <td class="l"><b>${esc(r.st.surname)} ${esc(r.st.name)}</b></td><td>${esc(r.st.group)}</td>
         <td><span class="lvl">${r.passed}/${SECTIONS.length}</span><div class="muted" style="font-size:11px">${levelName(r.passed)}</div></td>
         ${SECTIONS.map(s => `<td>${secCell(r, s)}</td>`).join('')}
         <td><b>${r.avg ? r.avg + '%' : '—'}</b></td><td>${frac(r.viewed, TOT)}</td><td>${frac(r.slides, TOT)}</td>
         <td>${frac(r.videos, SECTIONS.length)}</td><td>${frac(r.trainers, SECTIONS.length)}</td>
-        <td>${r.prExits ? `<span class="cell ${r.prEnds ? 'g2' : 'g3'}" title="Тоқтатылған тест: ${r.prEnds}">${r.prExits}${r.prEnds ? ' · ⛔' + r.prEnds : ''}</span>` : '<span class="cell na">0</span>'}</td><td class="muted">${fmtDate(r.st.lastActive)}</td></tr>`).join('')
+        <td>${exC(r.pr)}</td><td class="muted">${fmtDate(r.st.lastActive)}</td></tr>`).join('')
         || `<tr><td colspan="${SECTIONS.length + 10}" class="muted" style="padding:24px">Әзірге тіркелген студенттер жоқ</td></tr>`;
       $$('#tb tr[data-login]').forEach(tr => tr.onclick = () => details(rows.find(r => r.st.login === tr.dataset.login)));
-      const al = attempts.filter(a => (!gFilter || a.group === gFilter) && (!q || String(a.fio).toLowerCase().includes(q)));
+      const al = attempts.filter(a => (!gFilter || a.group === gFilter) && (!q || String(a.fio).toLowerCase().includes(q)) && (!cs || a.section === cs.id));
       $('#ab').innerHTML = al.slice().reverse().slice(0, 300).map(a => `<tr><td class="l muted">${fmtDate(a.time)}</td><td class="l">${esc(a.fio)}</td><td>${esc(a.group)}</td>
         <td>ОН ${esc(a.section)}</td><td><span class="cell g${grade(a.percent)}">${a.correct}/${a.total} · ${a.percent}%</span></td><td>${a.passed ? '✅' : '❌'}</td></tr>`).join('')
         || '<tr><td colspan="6" class="muted">Әрекеттер жоқ</td></tr>';
-      $('#pb').innerHTML = [].concat(...list.map(r => r.pr.map(x => ({ r, x })))).sort((a, b) => a.x.id < b.x.id ? 1 : -1).slice(0, 300)
+      $('#pb').innerHTML = [].concat(...list.map(r => secPr(r, cs).map(x => ({ r, x })))).sort((a, b) => a.x.id < b.x.id ? 1 : -1).slice(0, 300)
         .map(({ r, x }) => `<tr><td class="l muted">${fmtDate(x.id)}</td><td class="l">${esc(r.st.surname)} ${esc(r.st.name)}</td><td>${esc(r.st.group)}</td><td>ОН ${esc(x.s)}</td>
         <td><span class="cell ${x.end ? 'g2' : 'g3'}">${x.e.length}</span></td><td>${x.end ? '⛔ тоқтатылды' : 'аяқтады'}</td><td class="l muted" style="font-size:13px">${prText(x)}</td></tr>`).join('')
         || '<tr><td colspan="7" class="muted">Беттен шығу тіркелмеген</td></tr>';
@@ -984,6 +1040,31 @@
         if (res.ok) { m.close(); toast('Өшірілді'); routes.teacher(); } else $('#merr', m.el).textContent = res.error;
       };
     }
+    // Таңдалған топқа бөлімді бір басумен ашу
+    function drawOpen() {
+      const el = $('#gOpen'), gr = rows.filter(r => r.st.group === gFilter);
+      $('#gUnl').style.display = gFilter ? 'none' : '';
+      if (!gFilter) { el.innerHTML = '<p class="muted" style="margin:0;font-size:14px">🔓 Топқа бөлім ашу үшін жоғарыдан топты таңдаңыз.</p>'; return; }
+      el.innerHTML = `<div class="go-t"><b>🔓 «${esc(gFilter)}» тобына бөлім ашу</b> <span class="muted">Батырманы бассаңыз, бөлім топтағы ${gr.length} студентке бірден ашылады</span></div>
+        <div class="go-list">${SECTIONS.map((s, i) => {
+          const c = gr.filter(r => secOpen(r, s)).length, mine = gr.some(r => !naturalUnlocked(i, r.p) && r.p.unlocked[s.id]), all = c === gr.length;
+          return `<div class="go-item ${all ? 'ok' : ''}" title="${esc(s.title)}"><div><b>${i + 1}. ОН ${s.id}</b><div class="muted">${c}/${gr.length} ашық</div></div>
+            ${all ? '' : `<button class="btn small primary" data-go="${s.id}">Ашу</button>`}${mine ? `<button class="btn small" data-gc="${s.id}">Жабу</button>` : ''}${all && !mine ? '<span class="badge ok">✓</span>' : ''}</div>`; }).join('')}</div>
+        <div class="err" id="goErr"></div>`;
+      $$('[data-go],[data-gc]', el).forEach(b => b.onclick = async () => {
+        const open = !!b.dataset.go, sid = b.dataset.go || b.dataset.gc, g = gFilter;
+        if (!open && !confirm(`«${g}» тобына сіз ашқан ОН ${sid} бөлімі қайта жабылады. Тест арқылы ашқан студенттерде ашық қалады. Жалғастырасыз ба?`)) return;
+        $$('button', el).forEach(x => x.disabled = true); b.textContent = '…';
+        const fail = t => { drawOpen(); const e = $('#goErr'); if (e) e.textContent = t; };
+        try {
+          const res = await API.setUnlock(S.teacher.login, S.teacher.pass, gr.map(r => r.st.login), sid, open);
+          if (!res.ok) return fail(res.error);
+          gr.forEach(r => { if (open) r.p.unlocked[sid] = new Date().toISOString(); else delete r.p.unlocked[sid]; });
+          toast(`«${g}»: ОН ${sid} ${res.count} студентке ${open ? 'ашылды' : 'жабылды'}`, 4000);
+          if ($('#gOpen') === el) draw();
+        } catch (ex) { fail('Байланыс қатесі: ' + ex.message); }
+      });
+    }
     $('#gUnl').onclick = () => {
       if (!rows.length) { toast('Әзірге студенттер жоқ'); return; }
       const m = modal(`<h2 style="margin-top:0">🔓 Бөлімді ашу / жабу</h2>
@@ -1029,23 +1110,25 @@
         } catch (ex) { $('#rgErr', m.el).textContent = 'Байланыс қатесі: ' + ex.message; b.disabled = false; b.textContent = 'Өзгерту'; }
       };
     };
-    $$('#vsel button').forEach(b => b.onclick = () => { view = b.dataset.v; $$('#vsel button').forEach(x => x.classList.toggle('on', x === b)); draw(); });
-    $('#fg').onchange = e => { gFilter = e.target.value; draw(); };
-    $('#fq').oninput = e => { q = e.target.value.trim().toLowerCase(); draw(); };
-    $$('th[data-k]').forEach(th => th.onclick = () => { const k = th.dataset.k; if (sortKey === k) sortDir *= -1; else { sortKey = k; sortDir = k === 'name' || k === 'group' ? 1 : -1; } draw(); });
+    $$('#vsel button').forEach(b => b.onclick = () => { view = TF.view = b.dataset.v; $$('#vsel button').forEach(x => x.classList.toggle('on', x === b)); draw(); });
+    $('#fg').onchange = e => { gFilter = TF.group = e.target.value; draw(); };
+    $('#fs').onchange = e => { sFilter = TF.sec = e.target.value; sortKey = 'name'; sortDir = 1; draw(); };
+    $('#fq').oninput = e => { TF.q = e.target.value.trim(); q = TF.q.toLowerCase(); draw(); };
+    $('#fClr').onclick = () => { gFilter = sFilter = q = TF.group = TF.sec = TF.q = ''; $('#fg').value = $('#fs').value = $('#fq').value = ''; sortKey = 'name'; sortDir = 1; draw(); };
     $('#tRef').onclick = () => routes.teacher();
     $('#tOut').onclick = () => { S.teacher = null; sessionStorage.removeItem('ip_teacher'); location.hash = '#/'; renderTop(); };
     $('#tCsv').onclick = () => {
+      const cs = curSec(), secs = cs ? [cs] : SECTIONS; // Excel де сүзгіге бағынады
       const head = ['Тегі', 'Аты', 'Тобы', 'Логин', 'Өткен бөлімдер', 'Деңгей']
-        .concat(...SECTIONS.map(s => ['ОН ' + s.id + ' тест %', 'ОН ' + s.id + ' теория', 'ОН ' + s.id + ' презентация', 'ОН ' + s.id + ' бейне %', 'ОН ' + s.id + ' тренажер']),
+        .concat(...secs.map(s => ['ОН ' + s.id + ' тест %', 'ОН ' + s.id + ' теория', 'ОН ' + s.id + ' презентация', 'ОН ' + s.id + ' бейне %', 'ОН ' + s.id + ' тренажер']),
           ['Тест орташа %', 'Оқылған теория', 'Қаралған презентация', 'Көрілген бейне', 'Тренажерлар', 'Беттен шығу', 'Тоқтатылған тест', 'Соңғы кіру']);
       const lines = [head].concat(filtered().map(r => [r.st.surname, r.st.name, r.st.group, r.st.login, r.passed, levelName(r.passed)]
-        .concat(...SECTIONS.map(s => { const q = r.req[s.id]; return [r.sec[s.id] ? r.sec[s.id].best : '', q.theory + '/' + q.total, q.slides + '/' + q.total, q.video, q.trainer ? 'Иә' : 'Жоқ']; }),
+        .concat(...secs.map(s => { const q = r.req[s.id]; return [r.sec[s.id] ? r.sec[s.id].best : '', q.theory + '/' + q.total, q.slides + '/' + q.total, q.video, q.trainer ? 'Иә' : 'Жоқ']; }),
           [r.avg, r.viewed + '/' + TOT, r.slides + '/' + TOT, r.videos + '/' + SECTIONS.length, r.trainers + '/' + SECTIONS.length, r.prExits, r.prEnds, fmtDate(r.st.lastActive)])));
       const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-      a.download = 'Informatika_statistika_' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
+      a.download = 'Informatika_statistika_' + (gFilter ? gFilter.replace(/[^\wА-Яа-яӘәҒғҚқҢңӨөҰұҮүҺһІіЁё-]+/g, '_') + '_' : '') + (cs ? 'ON' + cs.id + '_' : '') + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
     };
     draw();
   }

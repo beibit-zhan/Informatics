@@ -359,3 +359,18 @@ body.pr-on .layout { grid-template-columns: minmax(0, 1fr); }
 body.pr-on #testHost { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 body.pr-away #testHost { filter: blur(14px); }
 @media print { body.pr-on { display: none; } }
+
+/* ===== Оқытушы сүзгілері ===== */
+.tfilter { margin-top: 18px; }
+.tfilter .filters { margin: 0 0 12px; align-items: flex-end; }
+.tfilter label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); min-width: 0; }
+.tfilter .inp { max-width: 340px; }
+.tfilter #fcount { padding-bottom: 9px; }
+.go-t { border-top: 1px solid var(--line); padding-top: 12px; margin-bottom: 10px; }
+.go-t .muted { font-size: 13px; }
+.go-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.go-item { display: flex; align-items: center; gap: 6px; padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); }
+.go-item > div:first-child { flex: 1; min-width: 0; white-space: nowrap; }
+.go-item .muted { font-size: 12px; }
+.go-item.ok { border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
+@media (max-width: 640px) { .tfilter label, .tfilter .inp { width: 100%; max-width: none; } }
